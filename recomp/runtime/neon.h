@@ -25,26 +25,26 @@ struct Vec {
 };
 
 template <typename T, int N>
-inline Vec<T, N> vget(const GuestContext *c, unsigned d) {
+RECOMP_FORCEINLINE Vec<T, N> vget(const GuestContext *c, unsigned d) {
     Vec<T, N> v;
     std::memcpy(v.e, &c->vfp.d[d], sizeof(v.e));
     return v;
 }
 
 template <typename T, int N>
-inline void vset(GuestContext *c, unsigned d, const Vec<T, N> &v) {
+RECOMP_FORCEINLINE void vset(GuestContext *c, unsigned d, const Vec<T, N> &v) {
     std::memcpy(&c->vfp.d[d], v.e, sizeof(v.e));
 }
 
 template <typename T>
-inline T vlane(const GuestContext *c, unsigned d, unsigned lane) {
+RECOMP_FORCEINLINE T vlane(const GuestContext *c, unsigned d, unsigned lane) {
     T x;
     std::memcpy(&x, reinterpret_cast<const uint8_t *>(&c->vfp.d[d]) + lane * sizeof(T), sizeof(T));
     return x;
 }
 
 template <typename T>
-inline void vsetlane(GuestContext *c, unsigned d, unsigned lane, T x) {
+RECOMP_FORCEINLINE void vsetlane(GuestContext *c, unsigned d, unsigned lane, T x) {
     std::memcpy(reinterpret_cast<uint8_t *>(&c->vfp.d[d]) + lane * sizeof(T), &x, sizeof(T));
 }
 
@@ -480,24 +480,20 @@ struct NarrowSat {
 
 // --- floating point (standard FPSCR value) ----------------------------------------------------------
 
-inline uint32_t fbits(float x) {
-    uint32_t u;
-    std::memcpy(&u, &x, 4);
-    return u;
+RECOMP_FORCEINLINE uint32_t fbits(float x) {
+    return std::bit_cast<uint32_t>(x);
 }
-inline float ffrom(uint32_t u) {
-    float x;
-    std::memcpy(&x, &u, 4);
-    return x;
+RECOMP_FORCEINLINE float ffrom(uint32_t u) {
+    return std::bit_cast<float>(u);
 }
-inline float nf_in(float x) {
+RECOMP_FORCEINLINE float nf_in(float x) {
     const uint32_t u = fbits(x);
     return (u & 0x7f800000u) == 0 ? ffrom(u & 0x80000000u) : x;
 }
-inline bool nf_nan(float x) {
+RECOMP_FORCEINLINE bool nf_nan(float x) {
     return (fbits(x) & 0x7fffffffu) > 0x7f800000u;
 }
-inline float nf_out(float r) {
+RECOMP_FORCEINLINE float nf_out(float r) {
     const uint32_t u = fbits(r);
     if ((u & 0x7f800000u) == 0)
         return ffrom(u & 0x80000000u);

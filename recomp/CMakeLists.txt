@@ -42,8 +42,10 @@ foreach(module IN LISTS RECOMP_MODULES)
     target_include_directories(gen_${module} PRIVATE runtime "${GENERATED_DIR}/${module}")
     set_property(TARGET gen_${module} PROPERTY JOB_POOL_COMPILE recomp_pool)
     if(MSVC)
-        # huge functions: /bigobj; keep optimisation moderate (compile time and memory)
-        target_compile_options(gen_${module} PRIVATE /bigobj /O1 /w)
+        # huge functions: /bigobj; keep optimisation moderate (compile time and memory).
+        # /Oi: MSVC's /O1 omits intrinsic expansion (unlike GCC/Clang -O1), turning small
+        # std::memcpy calls in NEON/VFP helpers into DLL calls to VCRUNTIME140!memcpy.
+        target_compile_options(gen_${module} PRIVATE /bigobj /O1 /Oi /w)
     else()
         # the same moderate optimisation; the archive goes into a shared library. No contraction:
         # ARMv7's vmla/vmls round twice, and arm64 hosts have fmadd for the compiler to fuse into

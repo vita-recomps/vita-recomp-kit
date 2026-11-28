@@ -10,10 +10,17 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+
+#ifdef _MSC_VER
+#define RECOMP_FORCEINLINE __forceinline
+#else
+#define RECOMP_FORCEINLINE inline
+#endif
 
 namespace armrecomp {
 
@@ -48,21 +55,21 @@ void call_import(GuestContext *ctx, uint32_t stub_addr);
 // volatile: other guest threads change memory concurrently, so the compiler must neither cache
 // loads (a spin-wait would never end) nor drop or merge stores; plain mov instructions on x64
 template <typename T>
-inline T rdv(uint32_t a) {
+RECOMP_FORCEINLINE T rdv(uint32_t a) {
     return *reinterpret_cast<const volatile T *>(g_guest_base + a);
 }
 template <typename T>
-inline void wrv(uint32_t a, T v) {
+RECOMP_FORCEINLINE void wrv(uint32_t a, T v) {
     *reinterpret_cast<volatile T *>(g_guest_base + a) = v;
 }
-inline uint8_t rd8(uint32_t a) { return rdv<uint8_t>(a); }
-inline uint16_t rd16(uint32_t a) { return rdv<uint16_t>(a); }
-inline uint32_t rd32(uint32_t a) { return rdv<uint32_t>(a); }
-inline uint64_t rd64(uint32_t a) { return rdv<uint64_t>(a); }
-inline void wr8(uint32_t a, uint8_t v) { wrv(a, v); }
-inline void wr16(uint32_t a, uint16_t v) { wrv(a, v); }
-inline void wr32(uint32_t a, uint32_t v) { wrv(a, v); }
-inline void wr64(uint32_t a, uint64_t v) { wrv(a, v); }
+RECOMP_FORCEINLINE uint8_t rd8(uint32_t a) { return rdv<uint8_t>(a); }
+RECOMP_FORCEINLINE uint16_t rd16(uint32_t a) { return rdv<uint16_t>(a); }
+RECOMP_FORCEINLINE uint32_t rd32(uint32_t a) { return rdv<uint32_t>(a); }
+RECOMP_FORCEINLINE uint64_t rd64(uint32_t a) { return rdv<uint64_t>(a); }
+RECOMP_FORCEINLINE void wr8(uint32_t a, uint8_t v) { wrv(a, v); }
+RECOMP_FORCEINLINE void wr16(uint32_t a, uint16_t v) { wrv(a, v); }
+RECOMP_FORCEINLINE void wr32(uint32_t a, uint32_t v) { wrv(a, v); }
+RECOMP_FORCEINLINE void wr64(uint32_t a, uint64_t v) { wrv(a, v); }
 #else
 uint8_t rd8(uint32_t a);
 uint16_t rd16(uint32_t a);
@@ -185,68 +192,43 @@ inline uint32_t bswap32(uint32_t x) {
 
 // Sign-bit negation that the compiler cannot fold into a subtraction (ARM's FPNeg also flips the
 // sign of a NaN, which `a + -b` -> `a - b` would lose)
-inline float fneg(float x) {
-    uint32_t u;
-    std::memcpy(&u, &x, 4);
-    u ^= 0x80000000u;
-    std::memcpy(&x, &u, 4);
-    return x;
+RECOMP_FORCEINLINE float fneg(float x) {
+    return std::bit_cast<float>(std::bit_cast<uint32_t>(x) ^ 0x80000000u);
 }
-inline double fneg(double x) {
-    uint64_t u;
-    std::memcpy(&u, &x, 8);
-    u ^= 0x8000000000000000ull;
-    std::memcpy(&x, &u, 8);
-    return x;
+RECOMP_FORCEINLINE double fneg(double x) {
+    return std::bit_cast<double>(std::bit_cast<uint64_t>(x) ^ 0x8000000000000000ull);
 }
 
 // A NaN produced from non-NaN inputs is ARM's default NaN (0x7fc00000 / 0x7ff8000000000000);
 // x86 produces the negative "indefinite" NaN instead. NaN inputs propagate as computed.
 template <typename T, typename... In>
-inline T arm_nan(T r, In... in) {
+RECOMP_FORCEINLINE T arm_nan(T r, In... in) {
     if (r == r || ((in != in) || ...))
         return r;
-    if constexpr (sizeof(T) == 4) {
-        const uint32_t bits = 0x7fc00000u;
-        T out;
-        std::memcpy(&out, &bits, 4);
-        return out;
-    } else {
-        const uint64_t bits = 0x7ff8000000000000ull;
-        T out;
-        std::memcpy(&out, &bits, 8);
-        return out;
-    }
+    if constexpr (sizeof(T) == 4)
+        return std::bit_cast<T>(uint32_t{ 0x7fc00000u });
+    else
+        return std::bit_cast<T>(uint64_t{ 0x7ff8000000000000ull });
 }
 
 // ARM NaN processing for two operands (FPProcessNaNs): the first signalling NaN, quieted, else the
 // first quiet NaN. x86 just returns the first operand's NaN.
 template <typename T>
-inline bool is_snan(T x) {
+RECOMP_FORCEINLINE bool is_snan(T x) {
     if constexpr (sizeof(T) == 4) {
-        uint32_t u;
-        std::memcpy(&u, &x, 4);
+        const uint32_t u = std::bit_cast<uint32_t>(x);
         return (u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu) && !(u & 0x00400000u);
     } else {
-        uint64_t u;
-        std::memcpy(&u, &x, 8);
+        const uint64_t u = std::bit_cast<uint64_t>(x);
         return (u & 0x7ff0000000000000ull) == 0x7ff0000000000000ull && (u & 0x000fffffffffffffull) && !(u & 0x0008000000000000ull);
     }
 }
 template <typename T>
-inline T quiet(T x) {
-    if constexpr (sizeof(T) == 4) {
-        uint32_t u;
-        std::memcpy(&u, &x, 4);
-        u |= 0x00400000u;
-        std::memcpy(&x, &u, 4);
-    } else {
-        uint64_t u;
-        std::memcpy(&u, &x, 8);
-        u |= 0x0008000000000000ull;
-        std::memcpy(&x, &u, 8);
-    }
-    return x;
+RECOMP_FORCEINLINE T quiet(T x) {
+    if constexpr (sizeof(T) == 4)
+        return std::bit_cast<T>(std::bit_cast<uint32_t>(x) | 0x00400000u);
+    else
+        return std::bit_cast<T>(std::bit_cast<uint64_t>(x) | 0x0008000000000000ull);
 }
 template <typename T>
 inline T process_nans(T r, T a, T b) {
