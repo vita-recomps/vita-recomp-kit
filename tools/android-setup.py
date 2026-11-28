@@ -85,12 +85,23 @@ def check(a, p):
     say('done')
 
 
+def installed_module_dumps(game, p):
+    """Choose an installed region with a complete dump, keeping project order."""
+    first = (None, {})
+    for title in p.installed_titles(os.path.join(game, 'fs')):
+        folder = os.path.join(game, p.id, 'elfdumps', title)
+        dumps = {module: glob.glob(os.path.join(folder, f'*_{module}.elf')) for module in p.modules}
+        if all(dumps.values()):
+            return title, dumps
+        if first[0] is None:
+            first = title, dumps
+    return first
+
+
 def build(a, p):
-    fs = os.path.join(a.game, 'fs')
-    title = p.installed_title(fs)
+    title, dumps = installed_module_dumps(a.game, p)
     if not title:
         fail(f'{p.name} is not installed')
-    dumps = os.path.join(a.game, p.id, 'elfdumps', title)
     work = os.path.abspath(a.work)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -99,8 +110,7 @@ def build(a, p):
         fail(f'the build needs about {WORK_SPACE // GB} GB of free space on the device ({free / GB:.1f} GB free)')
     elf_dir = os.path.join(work, 'elf')
     os.makedirs(elf_dir)
-    for m in p.modules:
-        found = glob.glob(os.path.join(dumps, f'*_{m}.elf'))
+    for m, found in dumps.items():
         if not found:
             fail(f'the game did not load {m} while it ran: dump the modules again')
         shutil.copy2(found[0], os.path.join(elf_dir, m + '.elf'))

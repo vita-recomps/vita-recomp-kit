@@ -1,5 +1,7 @@
-"""Offline unit tests for 0.6.1 kit fixes: toolchain fallback, ARM table bounds, Mach-O export pruning, adb check."""
+"""Offline unit tests for 0.6.1 installer, toolchain, and recompiler fixes."""
 import hashlib
+import importlib.util
+import json
 import os
 from pathlib import Path
 import struct
@@ -21,6 +23,46 @@ import macho_exports  # noqa: E402
 import smoke_module  # noqa: E402
 import toolchain  # noqa: E402
 import vitaelf  # noqa: E402
+
+
+class AndroidRebuildTests(unittest.TestCase):
+    def test_selects_an_installed_region_with_complete_module_dumps(self):
+        spec = importlib.util.spec_from_file_location('android_setup', TOOLS / 'android-setup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        primary = 'TEST00001'
+        other = 'TEST00002'
+        modules = ('eboot', 'libc')
+        cases = [
+            ((primary, other), (('eboot',), modules), other),
+            ((primary, other), (modules, modules), primary),
+            ((primary,), (('eboot',), modules), primary),
+            ((other,), ((), modules), other),
+            ((primary, other), (('eboot',), ('libc',)), primary),
+            ((), (modules, modules), None),
+        ]
+        for installed, dumped, expected in cases:
+            with self.subTest(installed=installed, dumped=dumped), tempfile.TemporaryDirectory() as tmp:
+                game = Path(tmp)
+                (game / 'game.json').write_text(json.dumps({
+                    'id': 'test', 'name': 'Test Game', 'title_id': primary, 'other_title_ids': [other],
+                    'modules': {module: module for module in modules},
+                }), encoding='utf-8')
+                for title in installed:
+                    app = game / 'fs' / 'ux0' / 'app' / title
+                    app.mkdir(parents=True)
+                    (app / 'eboot.bin').touch()
+                for title, names in zip((primary, other), dumped):
+                    folder = game / 'test' / 'elfdumps' / title
+                    folder.mkdir(parents=True)
+                    for name in names:
+                        (folder / f'test_{name}.elf').touch()
+                project = setup.Project(game)
+                self.assertEqual(project.installed_title(game / 'fs'), next(iter(installed), None))
+                title, paths = setup.installed_module_dumps(game, project)
+                self.assertEqual(title, expected)
+                expected_modules = dict(zip((primary, other), dumped)).get(expected, ())
+                self.assertEqual(tuple(name for name, files in paths.items() if files), expected_modules)
 
 
 class ToolchainObtainTests(unittest.TestCase):

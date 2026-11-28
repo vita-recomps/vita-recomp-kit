@@ -131,10 +131,13 @@ class Project:
 
     def installed_title(self, fs):
         """The title ID of the game installed in a Vita file system (ux0/app/<id>/eboot.bin), or None."""
-        for t in self.title_ids:
-            if os.path.exists(os.path.join(fs, 'ux0', 'app', t, 'eboot.bin')):
-                return t
-        return None
+        return next(self.installed_titles(fs), None)
+
+    def installed_titles(self, fs):
+        """Yield the installed title IDs in project order."""
+        for title in self.title_ids:
+            if os.path.exists(os.path.join(fs, 'ux0', 'app', title, 'eboot.bin')):
+                yield title
 
     def bin_dir(self, no_jit=False, config='RelWithDebInfo'):
         return os.path.join(self.root, 'build', 'vita3k-nojit' if no_jit else 'vita3k', 'bin', config)
