@@ -87,9 +87,9 @@ class Module:
             self.md[thumb] = md
         self.imports = {i.stub + delta: i for i in self.elf.imports}
         # words the loader patches in the code segment (ELF addresses): variable imports, and for
-        # relocatable modules every relocation (movw/movt pairs and Abs32 literals)
+        # relocatable modules every relocation (movw/movt pairs and Abs32 literals); skip R_ARM_NONE (0)
         seg0 = self.elf.segments[0]
-        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf) if seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
+        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf) if c and seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
         # 2 Abs32, 43/44 ARM movw/movt (R_ARM_MOVW_ABS_NC, R_ARM_MOVT_ABS), 47/48 their Thumb forms
         unexpected = {c for _, c in relocs} - {2, 43, 44, 47, 48}
         if unexpected:
