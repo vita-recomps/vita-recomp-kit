@@ -88,7 +88,9 @@ class Module:
         # words the loader patches in the code segment (ELF addresses): variable imports, and for
         # relocatable modules every relocation (movw/movt pairs and Abs32 literals)
         seg0 = self.elf.segments[0]
-        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf) if seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
+        # R_ARM_NONE is a no-op (Vita3K's relocate also leaves the word intact).
+        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf)
+                  if c != 0 and seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
         unexpected = {c for _, c in relocs} - {2, 47, 48}
         if unexpected:
             raise ValueError(f'{elf_path}: code relocations of types {sorted(unexpected)} are not handled')

@@ -246,7 +246,7 @@ class Window:
         info = dumpinfo.summary(found, ids) if found is not None else None
         game.needs_licence = bool(info and info['game'] and not info['game']['licence'])
         game.show_licence()
-        need = dumpinfo.supported_version(self.game)
+        need = dumpinfo.supported_version(self.game, info)
         have = info['version'] if info else None
         update.set_included(f'in the game\'s dump ({dumpinfo.label(have)})'
                             if info and info['game'] and have and need and have >= need else '')

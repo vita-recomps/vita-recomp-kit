@@ -319,7 +319,7 @@ def ask_parts(game):
             # a zip or folder may hold the update and the licence too (NoNpDrm dumps): not asked again
             found = dumpinfo.inspect(path)
             info = dumpinfo.summary(found, [game['title_id']] + game.get('other_title_ids', [])) if found else None
-            need, have = dumpinfo.supported_version(game), info['version'] if info else None
+            need, have = dumpinfo.supported_version(game, info), info['version'] if info else None
             licence_inside = bool(info and info['game'] and info['game']['licence'])
             if have and need and have >= need:
                 print(f'  the update is in this dump ({dumpinfo.label(have)})')

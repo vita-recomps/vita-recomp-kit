@@ -11,6 +11,7 @@ game.json:
     "eboot_sha256": {"<sha256>": "1.02"},     the eboot.bin builds the port supports
     "eboot_sha256_other": {"<sha256>": "1.00"},   other builds, named when the setup refuses one (a game
                                               installed without its update)
+    "update_versions": {"PCSE00015": "1.02"},   optional title-specific update versions for setup hints
     "modules": {"eboot": "eboot", "libc": "libc", "sysmodule": "fw_sysmodule"},
                                               module as dumped -> generated/<name> (recompiled)
     "load_bases": {"adhoc_matching": "80757000"},   modules recompiled for another address

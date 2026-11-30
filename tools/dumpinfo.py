@@ -247,10 +247,10 @@ def summary(parts, title_ids):
      'add-ons': count, 'mods': count}"""
     mine = [p for p in parts or [] if p['title_id'] in title_ids]
     game = next((p for p in mine if p['kind'] == 'game'), None)
-    update = max((p for p in mine if p['kind'] == 'update'), key=lambda p: version(p['version']) or (0, 0),
+    update = max((p for p in mine if p['kind'] == 'update' and
+                  (not game or p['title_id'] == game['title_id'])), key=lambda p: version(p['version']) or (0, 0),
                  default=None)
-    versions = [version(p['version']) for p in mine if p['kind'] in ('game', 'update')]
-    versions = [v for v in versions if v]
+    versions = [v for p in (game, update) if p and (v := version(p['version']))]
     return {'game': game, 'update': update, 'version': max(versions) if versions else None,
             'add-ons': sum(p['kind'] == 'add-on' for p in mine), 'mods': sum(p['kind'] == 'mod' for p in mine)}
 
@@ -300,8 +300,13 @@ def account_licences(groups, title_ids):
     return None
 
 
-def supported_version(game):
-    """The newest version game.json's eboot_sha256 labels name ('1.30 (US)', '1.02'), as (1, 30)."""
+def supported_version(game, info=None):
+    """The selected title's update, or the newest version named in game.json's eboot_sha256."""
+    content = (info['game'] or info['update']) if info else None
+    if content:
+        update = version(game.get('update_versions', {}).get(content['title_id']))
+        if update:
+            return update
     versions = [version(label) for label in game.get('eboot_sha256', {}).values()]
     versions = [v for v in versions if v]
     return max(versions) if versions else None
