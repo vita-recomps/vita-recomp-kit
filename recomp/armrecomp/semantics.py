@@ -261,9 +261,9 @@ def dp_wide_imm(cx, base):
         raise Unsupported('write to pc')
     if cx.patched:
         # the loader writes this immediate (a variable import's address): decode it at run time
-        if base not in ('movw', 'movt') or not cx.thumb or cx.ins.size != 4:
+        if base not in ('movw', 'movt') or cx.ins.size != 4:
             raise Unsupported(f'loader-patched {base}')
-        imm = f'thumb_mov_imm16(0x{cx.addr:08x}u)'
+        imm = f'{"thumb" if cx.thumb else "arm"}_mov_imm16(0x{cx.addr:08x}u)'
         if base == 'movw':
             cx.emit(f'ctx->r[{d}] = {imm};')
         else:
@@ -1021,6 +1021,11 @@ def translate(ins, thumb, imports, func_start, func_end, jumptables, patched=fro
             t.kind = 'nop'
         elif m in ('udf', 'bkpt'):
             t.kind = 'trap' if m == 'udf' else 'nop'
+        elif not thumb and m.startswith('svc') and cs.cc not in (arm.ARM_CC_AL, arm.ARM_CC_INVALID):
+            # an ARM-mode conditional svc: no compiler emits one. It is data the linear decode read as
+            # code (a literal word after a function's last return, or Thumb code after an ARM
+            # function's): a trap, so the function is recompiled and the word reports if ever run
+            t.kind = 'trap'
         elif m == 'b' or (m[0] == 'b' and m[1:] in COND_EXPR and len(m) == 3):
             target = ops[0].imm & 0xffffffff
             t.target = target
@@ -1068,6 +1073,13 @@ def translate(ins, thumb, imports, func_start, func_end, jumptables, patched=fro
         elif thumb and m == 'ldr' and ins.address in jumptables and ops[0].type == arm.ARM_OP_REG and \
                 cx.ridx(ops[0]) == 15 and ops[1].type == arm.ARM_OP_MEM and ops[1].mem.index:
             # ldr.w pc, [rB, rI, lsl #2] over a table of case addresses (the inventory's ldr_table)
+            idx = cx.r(reg_index(cs, ops[1].mem.index))
+            t.kind = 'jumptable'
+            t.jumptable = (idx, jumptables[ins.address])
+        elif not thumb and m == 'ldr' and ins.address in jumptables and cs.cc in (arm.ARM_CC_AL, arm.ARM_CC_INVALID) and                 ops[0].type == arm.ARM_OP_REG and cx.ridx(ops[0]) == 15 and ops[1].type == arm.ARM_OP_MEM and                 ops[1].mem.base == arm.ARM_REG_PC and ops[1].mem.index and ops[1].shift.value == 2 and                 not ops[1].subtracted:
+            # ARM ldr pc, [pc, rI, lsl #2] over the case addresses after it (the inventory's arm_ldr,
+            # bounded by a cmp and a branch to the default case before it): a switch, so every case
+            # has native code (as an indirect jump, a case inside the function found none)
             idx = cx.r(reg_index(cs, ops[1].mem.index))
             t.kind = 'jumptable'
             t.jumptable = (idx, jumptables[ins.address])

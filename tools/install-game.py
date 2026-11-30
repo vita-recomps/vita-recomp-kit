@@ -44,6 +44,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dumpinfo  # noqa: E402
@@ -52,6 +53,16 @@ import toolchain  # noqa: E402
 from gameproject import Project  # noqa: E402
 
 RECOMP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'recomp')
+
+
+def step_error(folder):
+    """The front end's step-error.txt in the game's log folder: a line per part it could not install,
+    in words for the player; '' when it left none."""
+    try:
+        with open(os.path.join(folder, 'step-error.txt'), encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return ''
 
 
 def main():
@@ -141,8 +152,12 @@ def main():
         for pup in a.firmware:
             args += ['--install-firmware', os.path.abspath(pup)]
         print('installing', ' '.join(os.path.basename(x) for x in a.firmware + content[1::2] if os.path.exists(x)))
+        (Path(bin_dir) / p.id / 'step-error.txt').unlink(missing_ok=True)
         if front_end(args + content):
-            sys.exit(f'installation failed: see {os.path.join(bin_dir, p.id, "vita3k.log")}')
+            # the front end's own words for each part that failed (a licence for other content ...)
+            log = os.path.join(bin_dir, p.id, 'vita3k.log')
+            why = step_error(os.path.join(bin_dir, p.id))
+            sys.exit(f'installation failed: {why}\nMore in {log}' if why else f'installation failed: see {log}')
 
     # 2. a supported build
     title = p.installed_title(fs)

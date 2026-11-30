@@ -1,5 +1,6 @@
 """Front end: the inventory's per-function decode (tools/inventory.py) plus Capstone instruction
 details, as the input of the emitter."""
+import struct
 import os, sys
 from dataclasses import dataclass, field
 
@@ -86,17 +87,16 @@ class Module:
             self.md[thumb] = md
         self.imports = {i.stub + delta: i for i in self.elf.imports}
         # words the loader patches in the code segment (ELF addresses): variable imports, and for
-        # relocatable modules every relocation (movw/movt pairs and Abs32 literals)
+        # relocatable modules every relocation (movw/movt pairs and Abs32 literals); skip R_ARM_NONE (0)
         seg0 = self.elf.segments[0]
-        # R_ARM_NONE is a no-op (Vita3K's relocate also leaves the word intact).
-        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf)
-                  if c != 0 and seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
-        unexpected = {c for _, c in relocs} - {2, 47, 48}
+        relocs = [(a, c) for a, c in vitaelf.relocation_sites(self.elf) if c and seg0.vaddr <= a < seg0.vaddr + seg0.filesz]
+        # 2 Abs32, 43/44 ARM movw/movt (R_ARM_MOVW_ABS_NC, R_ARM_MOVT_ABS), 47/48 their Thumb forms
+        unexpected = {c for _, c in relocs} - {2, 43, 44, 47, 48}
         if unexpected:
             raise ValueError(f'{elf_path}: code relocations of types {sorted(unexpected)} are not handled')
         var_sites = {a for a, _, _ in self.elf.var_import_sites}
         # movw/movt whose immediates generated code reads at run time
-        self.patched = frozenset(a + delta for a in var_sites | {a for a, c in relocs if c in (47, 48)})
+        self.patched = frozenset(a + delta for a in var_sites | {a for a, c in relocs if c in (43, 44, 47, 48)})
         # every patched word, for the code hash (runtime addresses)
         self.patched_words = frozenset(a + delta for a in var_sites | {a for a, _ in relocs})
         # register jumps (bx rN) whose target the inventory resolved to a function entry (libc's
@@ -153,3 +153,24 @@ class Module:
         """the module's bytes at a runtime address, as in the ELF"""
         o = addr - self.delta - self.inv.text.vaddr
         return self.inv.code[o:o + size]
+
+    def veneer_stub(self, addr):
+        """The import stub a linker veneer at runtime address `addr` jumps to, or None.
+        A Thumb veneer is `movw ip, #lo; movt ip, #hi; bx ip` (10 bytes), placed by the linker so
+        Thumb code can reach an ARM import stub; it isn't a function of its own, so a call to it
+        would otherwise go through the fallback CPU (Phantasy Star Nova's eboot has islands of them)."""
+        b = self.code_bytes(addr & ~1, 10)
+        if len(b) != 10:
+            return None
+        h = struct.unpack('<5H', b)
+        def imm16(hw1, hw2):
+            return (hw1 & 0xf) << 12 | ((hw1 >> 10) & 1) << 11 | ((hw2 >> 12) & 7) << 8 | (hw2 & 0xff)
+        if not ((h[0] & 0xfbf0) == 0xf240 and (h[1] & 0x8f00) == 0x0c00      # movw ip, #lo
+                and (h[2] & 0xfbf0) == 0xf2c0 and (h[3] & 0x8f00) == 0x0c00  # movt ip, #hi
+                and h[4] == 0x4760):                                            # bx ip
+            return None
+        target = (imm16(h[2], h[3]) << 16 | imm16(h[0], h[1])) & ~1
+        for stub in (target, target + self.delta):  # as in the ELF, or as the loader relocates it
+            if stub in self.imports:
+                return stub
+        return None

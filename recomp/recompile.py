@@ -114,10 +114,11 @@ def main():
     overrides, prelude, features = {}, [], []
     if '--overrides' in args:
         overrides, prelude, features = load_overrides(args[args.index('--overrides') + 1])
+    progress = '--progress' in args
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
     mod = Module(elf, load_base=load_base)
-    print(f'decoded in {time.time() - t0:.0f} s')
+    print(f'decoded in {time.time() - t0:.0f} s', flush=True)
 
     reasons = collections.Counter()
     native = []
@@ -139,7 +140,8 @@ def main():
     buckets, current, size = [], [], 0
     with_overrides = set()  # buckets holding overridden instructions: they get the prelude
     resumes = []  # (resume address | Thumb, function)
-    for f in native:
+    progress_step = max(250, len(native) // 20) if progress and len(native) >= 500 else 0
+    for idx, f in enumerate(native, 1):
         try:
             text, stats = FunctionEmitter(f, mod, recompiled, overrides).emit()
         except ValueError as e:
@@ -159,6 +161,8 @@ def main():
         if size >= bucket_bytes:
             buckets.append(current)
             current, size = [], 0
+        if progress_step and (idx % progress_step == 0 or idx == len(native)):
+            print(f'@ progress {idx} {len(native)} functions', flush=True)
     if current:
         buckets.append(current)
     unused = sorted(a for a, ov in overrides.items() if not ov.used)
