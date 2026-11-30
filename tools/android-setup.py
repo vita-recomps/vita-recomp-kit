@@ -120,13 +120,24 @@ def build(a, p):
     for i, (m, target) in enumerate(p.modules.items()):
         say('step', f'Recompiling {m} ({i + 1}/{len(p.modules)})')
         base = p.recompile_args(m)
-        r = subprocess.run([sys.executable, os.path.join(KIT, 'recomp', 'recompile.py'), os.path.join(elf_dir, m + '.elf'),
-                            os.path.join(gen, target)] + base, capture_output=True, text=True)
-        for line in r.stdout.splitlines():
-            if 'recompiled' in line or 'code hash' in line:
-                print(' ', line, flush=True)
-        if r.returncode:
-            print(r.stderr, flush=True)
+        cmd = [sys.executable, os.path.join(KIT, 'recomp', 'recompile.py'), os.path.join(elf_dir, m + '.elf'),
+               os.path.join(gen, target), '--progress'] + base
+        tail = []
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+            for raw in proc.stdout:
+                line = raw.rstrip('\r\n')
+                if line.startswith('@ progress '):
+                    print(line, flush=True)
+                elif 'recompiled' in line or 'code hash' in line:
+                    print(' ', line, flush=True)
+                else:
+                    tail.append(line)
+                    if len(tail) > 40:
+                        tail.pop(0)
+            rc = proc.wait()
+        if rc:
+            for line in tail:
+                print(line, flush=True)
             fail(f'recompiling {m} failed')
 
     # one job per core, as far as memory allows (a phone with 8 GB gets fewer)
