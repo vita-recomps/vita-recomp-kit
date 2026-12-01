@@ -17,27 +17,28 @@ from tkinter import filedialog, messagebox, ttk
 
 import dumpinfo
 from gameproject import MACOS, WINDOWS
+from setup_i18n import LANGUAGES, SetupLanguage
 
 # a console of its own that no one sees, which every program the setup starts shares (Windows)
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 STAGES = [
     # (pattern in setup.py's output, what the window says)
-    (r'^1/3 ', 'Downloading the firmware (from Sony) and the compiler'),
-    (r'^installing ', 'Installing the game into the playable folder'),
-    (r'^running the game for (\d+)', 'Starting the game once, unseen, to load its code (about a minute)'),
-    (r'^recompiling ', 'Translating the game\'s code into C++'),
-    (r'^compiling', 'Compiling the translated code'),
-    (r'^3/3 done', 'Done'),
+    (r'^1/3 ', 'download_tools'),
+    (r'^installing ', 'install_game'),
+    (r'^running the game for (\d+)', 'find_code'),
+    (r'^recompiling ', 'translate_code'),
+    (r'^compiling', 'compile_code'),
+    (r'^3/3 done', 'done'),
 ]
 ANDROID_STAGES = [
-    (r'^android 1/3 ', 'Building the game\'s modules for Android (several minutes)'),
-    (r'^android 2/3 ', 'Downloading adb (from Google)'),
-    (r'^android 3/3 ', 'Copying the game to the device'),
-    (r'^installing ', 'Installing the game on the device'),
-    (r'^copying .* to the device', 'Copying the game\'s files to the device (minutes over Wi-Fi)'),
-    (r'^copying \d+ modules', 'Copying the modules'),
-    (r'^android done', 'Done'),
+    (r'^android 1/3 ', 'build_android'),
+    (r'^android 2/3 ', 'download_adb'),
+    (r'^android 3/3 ', 'copy_device'),
+    (r'^installing ', 'install_game'),
+    (r'^copying .* to the device', 'copy_device'),
+    (r'^copying \d+ modules', 'copy_modules'),
+    (r'^android done', 'done'),
 ]
 
 
@@ -49,26 +50,27 @@ class Part:
     licence row shows only when it is needed; the whole part can stand aside as included in another
     part's dump (the update in the game's zip)."""
 
-    def __init__(self, parent, row, label, required):
+    def __init__(self, window, parent, row, label, required, **fields):
+        self.text = window.text
         self.path = tk.StringVar()
         self.licence = tk.StringVar()
         self.required = required
         self.included = False
         self.needs_licence = None  # the window's verdict for a zip or folder (dumpinfo); None: only a pkg
-        self.label = ttk.Label(parent, text=label)
+        self.label = window.widget(ttk.Label, parent, label, fields=fields)
         self.label.grid(row=row, column=0, sticky='w', padx=(0, 8), pady=2)
         self.entry = ttk.Entry(parent, textvariable=self.path, width=60)
         self.entry.grid(row=row, column=1, sticky='ew', pady=2)
         self.note = ttk.Label(parent, foreground='gray')
         self.note.grid(row=row, column=1, sticky='w', pady=2)
         self.note.grid_remove()
-        self.buttons = [ttk.Button(parent, text='File...', command=self.pick_file),
-                        ttk.Button(parent, text='Folder...', command=self.pick_folder)]
+        self.buttons = [window.widget(ttk.Button, parent, 'file', command=self.pick_file),
+                        window.widget(ttk.Button, parent, 'folder', command=self.pick_folder)]
         self.buttons[0].grid(row=row, column=2, padx=2)
         self.buttons[1].grid(row=row, column=3, padx=2)
-        self.licence_row = [ttk.Label(parent, text='Licence'),
+        self.licence_row = [window.widget(ttk.Label, parent, 'licence'),
                             ttk.Entry(parent, textvariable=self.licence, width=60),
-                            ttk.Button(parent, text='Browse...', command=self.pick_licence)]
+                            window.widget(ttk.Button, parent, 'browse', command=self.pick_licence)]
         self.licence_row[0].grid(row=row + 1, column=0, sticky='w', padx=(0, 8))
         self.licence_row[1].grid(row=row + 1, column=1, sticky='ew', pady=(0, 6))
         self.licence_row[2].grid(row=row + 1, column=2, padx=2, pady=(0, 6))
@@ -93,7 +95,8 @@ class Part:
         self.show_licence()
 
     def pick_file(self):
-        f = filedialog.askopenfilename(filetypes=[('Game dump', '*.pkg *.zip *.vpk'), ('All files', '*.*')])
+        f = filedialog.askopenfilename(filetypes=[(self.text('game_dump'), '*.pkg *.zip *.vpk'),
+                                                   (self.text('all_files'), '*.*')])
         if f:
             self.path.set(os.path.normpath(f))
             if f.lower().endswith('.pkg') and not self.licence.get():
@@ -106,7 +109,8 @@ class Part:
             self.licence.set('')
 
     def pick_licence(self):
-        f = filedialog.askopenfilename(filetypes=[('Licence', 'work.bin *.rif'), ('All files', '*.*')])
+        f = filedialog.askopenfilename(filetypes=[(self.text('licence'), 'work.bin *.rif'),
+                                                   (self.text('all_files'), '*.*')])
         if f:
             self.licence.set(os.path.normpath(f))
 
@@ -128,12 +132,12 @@ class Window:
         self.game = game
         self.exe = exe
         self.setup_py = setup_py
+        self.out = out
         self.root = tk.Tk()
-        self.root.title(f'{game["name"]}: setup')
+        self.init_language('setup')
         self.root.minsize(760, 0)
         self.lines = queue.Queue()
         self.proc = None
-        self.out = out
         self.built = False
         self.result = 1  # setup.py's exit code: 1 cancelled, 0 Play, 2 built but closed
         self.shortcut = tk.BooleanVar(value=True)
@@ -148,69 +152,102 @@ class Window:
         self.root.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         ttk.Label(f, text=game['name'], font=('Segoe UI', 14, 'bold')).grid(sticky='w')
-        ttk.Label(f, wraplength=720, justify='left', text=(
-            f'This turns your own dump of the game ({" or ".join([game["title_id"]] + game.get("other_title_ids", []))}) into the game, once. It downloads '
-            'the PS Vita firmware from Sony and a compiler, then translates the game\'s code and compiles it on '
-            'this computer, which takes a few minutes. Everything stays in the game\'s folder; the downloads are '
-            'deleted afterwards. Nothing of the game leaves your computer.')).grid(sticky='w', pady=(4, 10))
+        self.language_row(f)
+        self.widget(ttk.Label, f, 'desktop_intro',
+                    fields={'ids': ', '.join([game['title_id']] + game.get('other_title_ids', []))},
+                    wraplength=720, justify='left').grid(sticky='w', pady=(4, 10))
 
-        dump = ttk.LabelFrame(f, text='Your dump: a pkg (with its work.bin or .rif), a folder, a zip or a vpk',
-                              padding=8)
+        dump = self.widget(ttk.LabelFrame, f, 'dump_formats', padding=8)
         dump.grid(sticky='ew')
         dump.columnconfigure(1, weight=1)
-        self.parts = [Part(dump, 0, 'Game', True), Part(dump, 2, 'Update', False)]
+        self.parts = [Part(self, dump, 0, 'game', True), Part(self, dump, 2, 'update', False)]
         self.addons = []
         self.addon_frame = dump
         self.addon_row = 4
-        self.add_button = ttk.Button(dump, text='Add an add-on (DLC) or mod...', command=self.add_addon)
+        self.add_button = self.widget(ttk.Button, dump, 'pick_addon', command=self.add_addon)
         self.add_button.grid(row=100, column=1, sticky='w', pady=(4, 0))
-        self.hint = ('The update, add-ons and mods (a rePatch folder or zip) are optional. A licence can also '
-                     'be a zRIF typed in. Once the game is built, add-ons and mods can be added alone.')
-        self.dump_note = ttk.Label(dump, foreground='gray', text=self.hint, wraplength=560, justify='left')
+        self.dump_note = ttk.Label(dump, foreground='gray', text=self.text('dump_hint'), wraplength=560, justify='left')
         self.dump_note.grid(row=101, column=1, sticky='w')
         self.check_pending = None
         self.parts[0].path.trace_add('write', self.watch_dump)
 
         # files the downloads are taken from (setup.py --offline): a folder --download-only made, the PUPs
-        files = ttk.LabelFrame(f, text='Downloaded files (optional): a folder that already holds them', padding=8)
+        files = self.widget(ttk.LabelFrame, f, 'offline_title', padding=8)
         files.grid(sticky='ew', pady=(10, 0))
         files.columnconfigure(0, weight=1)
         self.offline = tk.StringVar(value=offline_paths[0] if offline_paths else '')
         self.offline_more = list(offline_paths[1:])
         ttk.Entry(files, textvariable=self.offline).grid(row=0, column=0, sticky='ew')
-        ttk.Button(files, text='Folder...', command=self.pick_offline).grid(row=0, column=1, padx=(6, 0))
-        own = os.path.join(out, 'offline')
-        ttk.Label(files, foreground='gray', wraplength=700, justify='left', text=(
-            'Files found there (the firmware PUPs, the compiler, under any name) aren\'t downloaded again: with '
-            'a folder made by the setup\'s --download-only, no network is needed. '
-            + (f'{own} is used too.' if os.path.isdir(own) else
-               'A folder named offline in the game\'s folder is used without being chosen.'))).grid(
+        self.widget(ttk.Button, files, 'folder', command=self.pick_offline).grid(row=0, column=1, padx=(6, 0))
+        self.widget(ttk.Label, files, 'offline_help', foreground='gray', wraplength=700, justify='left').grid(
             row=1, column=0, columnspan=2, sticky='w')
 
-        ttk.Label(f, foreground='gray', wraplength=720, justify='left',
-                  text=f'The game\'s folder: {out}').grid(sticky='w', pady=(10, 0))
+        self.widget(ttk.Label, f, 'game_folder', fields={'path': out},
+                    foreground='gray', wraplength=720, justify='left').grid(sticky='w', pady=(10, 0))
 
-        shortcut = ('Put a shortcut to the game on the desktop' if WINDOWS else
-                    'Put the game in Applications too (Launchpad and Spotlight list it)' if MACOS else
-                    'Add the game to the applications menu and the desktop (Steam\'s "Add a Non-Steam Game" '
-                    'lists it)')
-        ttk.Checkbutton(f, variable=self.shortcut, text=shortcut).grid(sticky='w', pady=(4, 0))
+        shortcut = 'shortcut_windows' if WINDOWS else 'shortcut_macos' if MACOS else 'shortcut_linux'
+        self.widget(ttk.Checkbutton, f, shortcut, variable=self.shortcut).grid(sticky='w', pady=(4, 0))
         if not WINDOWS and not MACOS:
-            ttk.Checkbutton(f, variable=self.steam, text='Add the game to Steam (a non-Steam game: on a Steam Deck '
-                            'it then starts from Game Mode; Steam must be running)').grid(sticky='w')
+            self.widget(ttk.Checkbutton, f, 'shortcut_steam', variable=self.steam).grid(sticky='w')
 
         buttons = ttk.Frame(f)
         buttons.grid(sticky='ew', pady=(12, 0))
-        self.install = ttk.Button(buttons, text='Build', command=self.start)
+        self.install = self.widget(ttk.Button, buttons, 'build', command=self.start)
         self.install.grid(row=0, column=0)
-        self.play = ttk.Button(buttons, text='Play', command=self.launch, state='disabled')
+        self.play = self.widget(ttk.Button, buttons, 'play', command=self.launch, state='disabled')
         self.play.grid(row=0, column=1, padx=6)
-        self.open = ttk.Button(buttons, text='Open folder', command=self.open_folder, state='disabled')
+        self.open = self.widget(ttk.Button, buttons, 'open_folder', command=self.open_folder, state='disabled')
         self.open.grid(row=0, column=2)
 
         ttk.Label(f, textvariable=self.stage, font=('Segoe UI', 10, 'bold'), wraplength=720, justify='left').grid(sticky='w', pady=(12, 2))
         self.add_log(f)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
+
+    def init_language(self, title):
+        self.language = SetupLanguage(os.path.join(self.out, self.game['id'], 'setup-language'))
+        self.text = self.language.text
+        self.title_key = title
+        self.localized = []
+        self.stage_message = None
+        self.update_title()
+
+    def update_title(self):
+        self.root.title(f'{self.game["name"]}: {self.text(self.title_key)}')
+
+    def widget(self, kind, parent, key, *, fields=None, **options):
+        fields = fields or {}
+        widget = kind(parent, text=self.text(key, **fields), **options)
+        self.localized.append((widget, key, fields))
+        return widget
+
+    def language_row(self, parent):
+        row = ttk.Frame(parent)
+        row.grid(sticky='w', pady=(4, 0))
+        self.widget(ttk.Label, row, 'language').pack(side='left', padx=(0, 8))
+        self.language_picker = ttk.Combobox(row, state='readonly', width=22)
+        self.language_picker.pack(side='left')
+        self.update_language_picker()
+        self.language_picker.bind('<<ComboboxSelected>>', self.change_language)
+
+    def update_language_picker(self):
+        self.language_picker['values'] = [self.text('system_language'), *LANGUAGES.values()]
+        self.language_picker.current(['auto', *LANGUAGES].index(self.language.selection))
+
+    def change_language(self, _):
+        self.language.select(['auto', *LANGUAGES][self.language_picker.current()])
+        self.update_title()
+        self.update_language_picker()
+        for widget, key, fields in self.localized:
+            widget['text'] = self.text(key, **fields)
+        if self.stage_message:
+            key, fields = self.stage_message
+            self.set_stage(key, **fields)
+        if hasattr(self, 'parts'):
+            self.watch_dump()
+
+    def set_stage(self, key, **fields):
+        self.stage_message = key, fields
+        self.stage.set(self.text(key, **fields))
 
     def add_log(self, f):
         """The progress bar and the setup's output, at the bottom of frame f."""
@@ -248,40 +285,38 @@ class Window:
         game.show_licence()
         need = dumpinfo.supported_version(self.game)
         have = info['version'] if info else None
-        update.set_included(f'in the game\'s dump ({dumpinfo.label(have)})'
+        update.set_included(self.text('included_update', version=dumpinfo.label(have))
                             if info and info['game'] and have and need and have >= need else '')
         if not info:
-            self.dump_note['text'] = self.hint
+            self.dump_note['text'] = self.text('dump_hint')
         elif not info['game'] and not info['update']:
-            self.dump_note['text'] = f'This dump holds no {" or ".join(ids)}.'
+            self.dump_note['text'] = self.text('no_titles', ids=', '.join(ids))
         elif not info['game']:
             tid = info['update']['title_id']
-            self.dump_note['text'] = (
-                f'This holds only the update {dumpinfo.label(dumpinfo.version(info["update"]["version"]))}, '
-                f'not the game. Choose the folder that holds both app/{tid} and patch/{tid} (or the dump\'s '
-                f'zip), or the game here and the update below.')
+            self.dump_note['text'] = self.text('only_update', version=dumpinfo.label(dumpinfo.version(
+                info['update']['version'])), id=tid)
         else:
             held = []
             if info['game']:
-                held.append(f'the game {dumpinfo.label(dumpinfo.version(info["game"]["version"]))}'
-                            + (' with its licence' if info['game']['licence'] else
-                               ', with your PSN account\'s licence (usable only on your Vita)'
-                               if info['game'].get('account_licence') else ', no licence inside'))
+                licence = ('has_licence' if info['game']['licence'] else
+                           'account_licence' if info['game'].get('account_licence') else 'missing_licence')
+                held.append(self.text('found_game', version=dumpinfo.label(dumpinfo.version(info['game']['version'])),
+                                      licence=self.text(licence)))
             if info['update']:
-                held.append(f'the update {dumpinfo.label(dumpinfo.version(info["update"]["version"]))}')
+                held.append(self.text('found_update', version=dumpinfo.label(dumpinfo.version(info['update']['version']))))
             if info['add-ons']:
-                held.append(f'{info["add-ons"]} add-on{"s" if info["add-ons"] > 1 else ""}')
+                held.append(self.text('found_addons', count=info['add-ons']))
             if info['mods']:
-                held.append('a rePatch mod')
-            text = 'Found in this dump: ' + ', '.join(held) + '.'
+                held.append(self.text('found_mod'))
+            text = self.text('found_dump', parts=', '.join(held))
             if need and (not have or have < need):
-                text += f' The port needs version {dumpinfo.label(need)}: add the update.'
+                text += ' ' + self.text('need_version', version=dumpinfo.label(need))
             if game.needs_licence and info['game'].get('account_licence'):
                 tid = info['game']['title_id']
-                text += (f' Add its NoNpDrm licence: with the NoNpDrm plugin, start the game once on the Vita, '
-                         f'then give ux0:nonpdrm/license/app/{tid}/6488b73b912a753a492e2714e9b38bc7.rif.')
+                path = f'ux0:nonpdrm/license/app/{tid}/6488b73b912a753a492e2714e9b38bc7.rif'
+                text += ' ' + self.text('need_nonpdrm', path=path)
             elif game.needs_licence:
-                text += ' Add the game\'s licence (work.bin, .rif or zRIF).'
+                text += ' ' + self.text('need_licence')
             self.dump_note['text'] = text
 
     def pick_offline(self):
@@ -290,7 +325,7 @@ class Window:
             self.offline.set(os.path.normpath(d))
 
     def add_addon(self):
-        part = Part(self.addon_frame, self.addon_row, f'Add-on {len(self.addons) + 1}', False)
+        part = Part(self, self.addon_frame, self.addon_row, 'addon_number', False, count=len(self.addons) + 1)
         self.addons.append(part)
         self.addon_row += 2
         part.pick_file()
@@ -313,31 +348,27 @@ class Window:
         addons_only = built and not any(p.path.get().strip() for p in self.parts) and \
             any(p.path.get().strip() for p in self.addons)
         if not parts[0].path.get().strip() and not addons_only:
-            messagebox.showerror('Setup', 'Choose the game first: its pkg, folder, zip or vpk.'
-                                 + (' (Or only add-ons and mods, to add them to the game built here.)' if built
-                                    else ''))
+            messagebox.showerror(self.text('setup'), self.text('choose_game_built' if built else 'choose_game'))
             return
         for p in parts:
             path = p.path.get().strip().strip('"')
             if path and not os.path.exists(path):
-                messagebox.showerror('Setup', f'{path} does not exist.')
+                messagebox.showerror(self.text('setup'), self.text('missing_path', path=path))
                 return
         # only the update, not the game: the install would fail after the downloads (an update alone
         # is fine over a built game)
         missing = None if built else dumpinfo.missing_game(
             [p.path.get().strip().strip('"') for p in parts if p.path.get().strip()], ids)
         if missing:
-            messagebox.showerror('Setup', f'The game can\'t be installed from this: {missing}')
+            messagebox.showerror(self.text('setup'), self.text('cannot_install', detail=missing))
             return
         if built and not addons_only and \
-                not messagebox.askyesno('Setup', 'The game is built already. Build it again from this dump? '
-                                        '(Saves and settings are kept. To add only an add-on or mod, leave the '
-                                        'game\'s rows empty.)'):
+                not messagebox.askyesno(self.text('setup'), self.text('confirm_rebuild')):
             return
         args = [a for p in parts for a in p.args()]
         folder = self.offline.get().strip().strip('"')
         if folder and not os.path.exists(folder):
-            messagebox.showerror('Setup', f'{folder} does not exist.')
+            messagebox.showerror(self.text('setup'), self.text('missing_path', path=folder))
             return
         args += [a for d in ([folder] if folder else []) + self.offline_more for a in ('--offline', d)]
         # Windows: python.exe beside the pythonw.exe that runs the window, for a console the setup's
@@ -350,7 +381,7 @@ class Window:
             cmd.append('--steam')
         self.install['state'] = 'disabled'
         self.bar['value'] = 0
-        self.stage.set(STAGES[0][1])
+        self.set_stage(STAGES[0][1])
         # Windows: a hidden console; Linux and macOS: a process group of its own, so Close can stop all of it
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                      encoding='utf-8', errors='replace',
@@ -371,10 +402,10 @@ class Window:
                     self.finished(self.proc.wait())
                     return
                 self.write(line)
-                for i, (pattern, text) in enumerate(self.stages):
+                for i, (pattern, key) in enumerate(self.stages):
                     if re.match(pattern, line) and i >= self.bar['value']:
                         self.bar['value'] = i
-                        self.stage.set(text)
+                        self.set_stage(key)
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -385,13 +416,12 @@ class Window:
         if code == 0:
             self.built = True
             self.bar['value'] = self.bar['maximum']
-            self.stage.set('Done: the game is built. Play starts it; from now on, starting the game goes '
-                           'straight to it.')
+            self.set_stage('desktop_done')
             self.play['state'] = 'normal'
             self.open['state'] = 'normal'
             self.play.focus_set()
         else:
-            self.stage.set('The setup failed: see the messages above.')
+            self.set_stage('setup_failed')
 
     def launch(self):
         """Play: the game, which started this window and waits for it, carries on."""
@@ -407,7 +437,7 @@ class Window:
             subprocess.Popen(['xdg-open', self.out])
 
     def close(self):
-        if self.proc and not messagebox.askyesno('Setup', 'The setup is still running. Stop it?'):
+        if self.proc and not messagebox.askyesno(self.text('setup'), self.text('confirm_stop')):
             return
         self.result = 2 if self.built else 1
         if self.proc and WINDOWS:
@@ -435,7 +465,7 @@ class AndroidWindow(Window):
         import android as droid
         self.game, self.exe, self.setup_py, self.out = game, exe, setup_py, out
         self.root = tk.Tk()
-        self.root.title(f'{game["name"]}: Android device')
+        self.init_language('android_device')
         self.root.minsize(760, 0)
         self.lines = queue.Queue()
         self.proc = None
@@ -461,58 +491,49 @@ class AndroidWindow(Window):
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
-        ttk.Label(f, text=f'{game["name"]} on an Android device', font=('Segoe UI', 14, 'bold')).grid(sticky='w')
-        ttk.Label(f, wraplength=720, justify='left', text=(
-            'This puts the game you built on this computer onto an Android device with a 64-bit ARM chip and '
-            'Vulkan (made for Snapdragon handhelds such as the AYN Thor): the game\'s app, its files and its '
-            'code built for Android, which takes a few minutes. The files are copied over the cable or Wi-Fi '
-            '(several GB: minutes over Wi-Fi). Saves already on the device stay.')).grid(sticky='w', pady=(4, 10))
+        self.widget(ttk.Label, f, 'transfer_title', fields={'game': game['name']},
+                    font=('Segoe UI', 14, 'bold')).grid(sticky='w')
+        self.language_row(f)
+        self.widget(ttk.Label, f, 'transfer_intro', wraplength=720, justify='left').grid(sticky='w', pady=(4, 10))
 
-        dev = ttk.LabelFrame(f, text='The device: first turn on Developer options (Settings > About: tap the '
-                             'build number seven times)', padding=8)
+        dev = self.widget(ttk.LabelFrame, f, 'developer_options', padding=8)
         dev.grid(sticky='ew')
         dev.columnconfigure(1, weight=1)
-        ttk.Radiobutton(dev, variable=self.way, value='wifi', text='Over Wi-Fi (the same network as this '
-                        'computer)', command=self.show_way).grid(row=0, column=0, columnspan=3, sticky='w')
+        self.widget(ttk.Radiobutton, dev, 'wifi', variable=self.way, value='wifi',
+                    command=self.show_way).grid(row=0, column=0, columnspan=3, sticky='w')
         self.wifi = ttk.Frame(dev)
         self.wifi.grid(row=1, column=0, columnspan=3, sticky='ew', padx=(22, 0))
         self.wifi.columnconfigure(4, weight=1)  # the fields stay beside their labels
-        ttk.Label(self.wifi, foreground='gray', wraplength=660, justify='left', text=(
-            'On the device: Developer options > Wireless debugging: turn it on, then "Pair device with pairing '
-            'code". Type the IP address and port and the six-digit code it shows.')).grid(
+        self.widget(ttk.Label, self.wifi, 'wifi_pair', foreground='gray', wraplength=660, justify='left').grid(
             row=0, column=0, columnspan=4, sticky='w')
-        ttk.Label(self.wifi, text='IP address and port').grid(row=1, column=0, sticky='w', pady=(4, 0))
+        self.widget(ttk.Label, self.wifi, 'address').grid(row=1, column=0, sticky='w', pady=(4, 0))
         ttk.Entry(self.wifi, textvariable=self.pair, width=24).grid(row=1, column=1, sticky='w', pady=(4, 0))
-        ttk.Label(self.wifi, text='Pairing code').grid(row=1, column=2, sticky='w', padx=(12, 4), pady=(4, 0))
+        self.widget(ttk.Label, self.wifi, 'pairing_code').grid(row=1, column=2, sticky='w', padx=(12, 4), pady=(4, 0))
         ttk.Entry(self.wifi, textvariable=self.code, width=10).grid(row=1, column=3, sticky='w', pady=(4, 0))
-        ttk.Label(self.wifi, foreground='gray', wraplength=660, justify='left', text=(
-            'Paired before? Leave these empty. If the device isn\'t found, type the address and port shown on '
-            'the Wireless debugging screen itself here:')).grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        self.widget(ttk.Label, self.wifi, 'wifi_connect', foreground='gray', wraplength=660,
+                    justify='left').grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
         ttk.Entry(self.wifi, textvariable=self.connect, width=24).grid(row=3, column=1, sticky='w')
-        ttk.Radiobutton(dev, variable=self.way, value='usb', text='With a USB cable (Developer options > USB '
-                        'debugging on; allow this computer when the device asks)',
-                        command=self.show_way).grid(row=2, column=0, columnspan=3, sticky='w', pady=(6, 0))
+        self.widget(ttk.Radiobutton, dev, 'usb', variable=self.way, value='usb',
+                    command=self.show_way).grid(row=2, column=0, columnspan=3, sticky='w', pady=(6, 0))
 
         lic = ttk.Frame(f)
         lic.grid(sticky='w', pady=(10, 0))
         if self.installed_adb:
-            ttk.Label(lic, foreground='gray', wraplength=720, justify='left',
-                      text=f'Using installed adb: {self.installed_adb}').grid(row=0, column=0, sticky='w')
+            self.widget(ttk.Label, lic, 'installed_adb', fields={'path': self.installed_adb},
+                        foreground='gray', wraplength=720, justify='left').grid(row=0, column=0, sticky='w')
         else:
-            ttk.Checkbutton(lic, variable=self.accepted, text='I accept Google\'s Android SDK licence for adb, the '
-                            'tool that copies the game').grid(row=0, column=0)
-            link = ttk.Label(lic, text='(read it)', foreground='blue', cursor='hand2')
+            self.widget(ttk.Checkbutton, lic, 'accept_adb', variable=self.accepted).grid(row=0, column=0)
+            link = self.widget(ttk.Label, lic, 'read_licence', foreground='blue', cursor='hand2')
             link.grid(row=0, column=1, padx=4)
             link.bind('<Button-1>', lambda e: webbrowser.open(licence_url))
         if self.have_modules:
-            ttk.Checkbutton(f, variable=self.rebuild, text='Build the modules for Android again (needed after '
-                            'building the game again on this computer)').grid(sticky='w', pady=(4, 0))
+            self.widget(ttk.Checkbutton, f, 'rebuild_android', variable=self.rebuild).grid(sticky='w', pady=(4, 0))
 
         buttons = ttk.Frame(f)
         buttons.grid(sticky='ew', pady=(12, 0))
-        self.install = ttk.Button(buttons, text='Copy to the device', command=self.start)
+        self.install = self.widget(ttk.Button, buttons, 'copy_device', command=self.start)
         self.install.grid(row=0, column=0)
-        ttk.Button(buttons, text='Close', command=self.close).grid(row=0, column=1, padx=6)
+        self.widget(ttk.Button, buttons, 'close', command=self.close).grid(row=0, column=1, padx=6)
         self.play = self.open = None
 
         ttk.Label(f, textvariable=self.stage, font=('Segoe UI', 10, 'bold'), wraplength=720,
@@ -523,8 +544,7 @@ class AndroidWindow(Window):
                     for i in [game['title_id']] + game.get('other_title_ids', []))
         if not built:
             self.install['state'] = 'disabled'
-            self.stage.set('The game isn\'t built on this computer yet: start it once and build it from your '
-                           'dump first.')
+            self.set_stage('build_on_pc_first')
 
     def show_way(self):
         if self.way.get() == 'wifi':
@@ -534,7 +554,7 @@ class AndroidWindow(Window):
 
     def start(self):
         if not self.installed_adb and not self.accepted.get():
-            messagebox.showerror('Android device', 'adb needs Google\'s licence accepted.')
+            messagebox.showerror(self.text('android_device'), self.text('adb_licence_required'))
             return
         args = ['--android', '--console', '--exe', self.exe, *self.extra_args]
         if not self.installed_adb:
@@ -544,7 +564,7 @@ class AndroidWindow(Window):
         pair, code, connect = (v.get().strip() for v in (self.pair, self.code, self.connect))
         if self.way.get() == 'wifi':
             if pair and not code:
-                messagebox.showerror('Android device', 'Type the pairing code too (six digits).')
+                messagebox.showerror(self.text('android_device'), self.text('pairing_code_required'))
                 return
             if pair:
                 args += ['--pair', pair, '--code', code]
@@ -554,7 +574,7 @@ class AndroidWindow(Window):
         cmd = [python, '-I', '-u', self.setup_py, *args]
         self.install['state'] = 'disabled'
         self.bar['value'] = 0
-        self.stage.set(self.stages[0][1] if self.rebuild.get() else self.stages[1][1])
+        self.set_stage(self.stages[0][1] if self.rebuild.get() else self.stages[1][1])
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                      encoding='utf-8', errors='replace',
                                      creationflags=NO_WINDOW, start_new_session=not WINDOWS)
@@ -570,13 +590,12 @@ class AndroidWindow(Window):
             self.have_modules = True
             self.rebuild.set(False)
             self.bar['value'] = self.bar['maximum']
-            self.stage.set(f'Done: start {self.game["name"]} on the device. (On a Snapdragon device it offers '
-                           'a better GPU driver the first time.)')
+            self.set_stage('transfer_done', game=self.game['name'])
         else:
-            self.stage.set('Copying to the device failed: see the messages above.')
+            self.set_stage('transfer_failed')
 
     def close(self):
-        if self.proc and not messagebox.askyesno('Android device', 'Copying is still running. Stop it?'):
+        if self.proc and not messagebox.askyesno(self.text('android_device'), self.text('confirm_stop')):
             return
         if self.proc and WINDOWS:
             subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.proc.pid)], capture_output=True,
