@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -98,6 +99,12 @@ def installed_module_dumps(game, p):
     return first
 
 
+def write_build_record(path, data):
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
 def build(a, p):
     title, dumps = installed_module_dumps(a.game, p)
     if not title:
@@ -115,9 +122,10 @@ def build(a, p):
             fail(f'the game did not load {m} while it ran: dump the modules again')
         shutil.copy2(found[0], os.path.join(elf_dir, m + '.elf'))
 
-    start = time.time()
+    start = time.monotonic()
     gen = os.path.join(work, 'generated')
     for i, (m, target) in enumerate(p.modules.items()):
+        module_start = time.monotonic()
         say('step', f'Recompiling {m} ({i + 1}/{len(p.modules)})')
         base = p.recompile_args(m)
         cmd = [sys.executable, os.path.join(KIT, 'recomp', 'recompile.py'), os.path.join(elf_dir, m + '.elf'),
@@ -139,23 +147,50 @@ def build(a, p):
             for line in tail:
                 print(line, flush=True)
             fail(f'recompiling {m} failed')
+        print(f'Recompiled {m} in {time.monotonic() - module_start:.1f} s', flush=True)
 
     # one job per core, as far as memory allows (a phone with 8 GB gets fewer)
-    jobs = a.jobs or max(1, min(os.cpu_count() or 4, mem_available() // JOB_MEMORY))
+    compile_start = time.monotonic()
+    cpus = os.cpu_count() or 4
+    available = mem_available()
+    jobs = a.jobs or max(1, min(cpus, available // JOB_MEMORY))
+    memory = f'{available / GB:.2f} GiB available' if available else 'available memory unknown'
+    print(f'Compiler resources: {cpus} logical CPUs, {memory}, {jobs} workers', flush=True)
     say('step', f'Compiling the native code ({jobs} at a time; this takes a while)')
     out = os.path.join(work, 'build')
     toolchain.build_modules(gen, list(p.modules.values()), out, a.toolchain, jobs, android=True)
 
+    install_start = time.monotonic()
     say('step', 'Putting the modules in place')
-    for old in glob.glob(os.path.join(a.game, toolchain.DLL_PREFIX + '*.so')):
-        os.remove(old)
-    for so in sorted(glob.glob(os.path.join(out, toolchain.DLL_PREFIX + '*.so'))):
-        shutil.copy2(so, a.game)
     record = os.path.join(a.game, 'android-build.json')
-    with open(record, 'w', encoding='utf-8') as f:
-        json.dump({'stamp': a.stamp, 'title': title, 'minutes': round((time.time() - start) / 60, 1)}, f, indent=1)
+    modules = {}
+    for module in p.modules.values():
+        name = f'{toolchain.DLL_PREFIX}{module}.so'
+        size = os.path.getsize(os.path.join(out, name))
+        if not size:
+            fail(f'the built module {name} is empty')
+        modules[name] = size
+
+    # An interrupted replacement must never leave a record that says the modules can be reused.
+    # Stage beside the final files because the private build folder may be on a different volume.
+    with tempfile.TemporaryDirectory(prefix='.native-modules-', dir=a.game) as staged:
+        for name in modules:
+            shutil.copy2(os.path.join(out, name), staged)
+        write_build_record(record, {'title': title, 'incomplete': True})
+        for name in modules:
+            os.replace(os.path.join(staged, name), os.path.join(a.game, name))
+    for old in glob.glob(os.path.join(a.game, toolchain.DLL_PREFIX + '*.so')):
+        if os.path.basename(old) not in modules:
+            os.remove(old)
+
+    finish = time.monotonic()
+    timings = {'generation': round(compile_start - start, 1), 'compilation': round(install_start - compile_start, 1),
+               'install': round(finish - install_start, 1)}
+    write_build_record(record, {'stamp': a.stamp, 'title': title, 'modules': modules, 'seconds': timings,
+                                'minutes': round((finish - start) / 60, 1)})
     shutil.rmtree(work, ignore_errors=True)
-    print(f'built in {(time.time() - start) / 60:.1f} min', flush=True)
+    print('Build timings ' + ', '.join(f'{phase} {seconds:.1f} s' for phase, seconds in timings.items()), flush=True)
+    print(f'built in {(finish - start) / 60:.1f} min', flush=True)
     say('done')
 
 

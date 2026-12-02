@@ -27,6 +27,7 @@ Nothing here comes from a game: the APK may carry it.
 """
 import argparse
 import glob
+import hashlib
 import io
 import json
 import os
@@ -97,6 +98,31 @@ def zip_tree(z, src, arc, drop=lambda rel: False):
             z.write(os.path.join(root, f), arc + '/' + rel_root + f)
             count += 1
     return count
+
+
+def native_build_sha256(z, project, lock):
+    """Hash the inputs that produce the native modules, independent of APK versions and ZIP metadata."""
+    project_inputs = {
+        'id': project.id,
+        'title_ids': project.title_ids,
+        'eboots': sorted(project.eboot_sha256),
+        'modules': project.modules,
+        'load_bases': project.load_bases,
+        'overrides': project.recomp_overrides,
+    }
+    inputs = {'schema': 1, 'abi': ABI, 'project': project_inputs, 'toolchain': lock}
+    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+    sources = {
+        'kit/tools/android-setup.py',
+        'kit/tools/gameproject.py',
+        'kit/tools/toolchain.py',
+        *(rel.replace(os.sep, '/') for rel in project.build_files()),
+    }
+    sources.update(n for n in z.namelist() if n.startswith('kit/recomp/') and not n.endswith('/'))
+    for name in sorted(sources):
+        digest.update(name.encode('utf-8') + b'\0')
+        digest.update(hashlib.sha256(z.read(name)).digest())
+    return digest.hexdigest()
 
 
 def main():
@@ -187,17 +213,19 @@ def main():
             count += zip_tree(z, os.path.join(KIT, 'tools'), 'kit/tools', lambda rel: not rel.endswith('.py'))
         # read back: what the device's build opens is all there (0.5.0-0.5.2 of ss-delta and 0.2.0 of utakata
         # shipped without their overrides, and only a device found out)
-        with zipfile.ZipFile(os.path.join(assets, 'buildtools.zip')) as z:
-            names = set(z.namelist())
         needed = ['game.json', *(rel.replace(os.sep, '/') for rel in project.build_files()),
                   'kit/tools/android-setup.py', 'kit/tools/gameproject.py', 'kit/tools/toolchain.py',
                   'kit/recomp/recompile.py']
-        missing = [n for n in needed if n not in names]
-        if missing:
-            sys.exit(f'buildtools.zip lacks {", ".join(missing)}')
-        stamp ={k: lock[k] for k in ('python', 'zig', 'capstone', 'pyyaml')}
+        with zipfile.ZipFile(os.path.join(assets, 'buildtools.zip')) as z:
+            names = set(z.namelist())
+            missing = [n for n in needed if n not in names]
+            if missing:
+                sys.exit(f'buildtools.zip lacks {", ".join(missing)}')
+            native_sha256 = native_build_sha256(z, project, lock)
+        stamp = {k: lock[k] for k in ('python', 'zig', 'capstone', 'pyyaml')}
         stamp['files'] = count
         stamp['zip_sha256'] = toolchain.sha256(os.path.join(assets, 'buildtools.zip'))
+        stamp['native_build_sha256'] = native_sha256
         with open(os.path.join(assets, 'buildtools.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(stamp, f, indent=1)
     size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs)
