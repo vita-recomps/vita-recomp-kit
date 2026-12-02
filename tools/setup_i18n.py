@@ -64,9 +64,12 @@ class SetupLanguage:
             selection = 'auto'
         self.selection = selection if selection in LANGUAGES else 'auto'
 
+    @property
+    def effective_language(self):
+        return self.detected if self.selection == 'auto' else self.selection
+
     def text(self, key, **fields):
-        language = self.detected if self.selection == 'auto' else self.selection
-        return STRINGS[language].get(key, STRINGS['en'][key]).format(**fields)
+        return STRINGS[self.effective_language].get(key, STRINGS['en'][key]).format(**fields)
 
     def select(self, selection):
         self.selection = selection

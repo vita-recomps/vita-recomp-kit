@@ -643,7 +643,10 @@ def main():
     note_other_region_addons(parts, out, ids)
 
     # built here by this release from these same parts: nothing to do, unless --rebuild
-    if parts and not opts.get('--android') and not opts.get('--rebuild') and already_built(game, out, exe, parts):
+    same_copy = parts and not opts.get('--android') and not opts.get('--rebuild') and already_built(game, out, exe, parts)
+    # Reimporting a mod may restore a removed package or select its language again.
+    if same_copy and any({entry['kind'] for entry in (dumpinfo.inspect(g[0]) or [])} != {'mod'}
+                         for g in part_groups(parts)):
         print('\nThe game is built here already, by this release and from this copy: nothing to do '
               '(--rebuild builds it again)')
         step(1.0, 'Already built')

@@ -384,6 +384,8 @@ class Window:
         self.set_stage(STAGES[0][1])
         # Windows: a hidden console; Linux and macOS: a process group of its own, so Close can stop all of it
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     env=dict(os.environ, VITA_RECOMP_CONFIRM_ADDONS='1',
+                                              VITA_RECOMP_SETUP_LANGUAGE=self.language.effective_language),
                                      encoding='utf-8', errors='replace',
                                      creationflags=NO_WINDOW, start_new_session=not WINDOWS)
         threading.Thread(target=self.read, daemon=True).start()

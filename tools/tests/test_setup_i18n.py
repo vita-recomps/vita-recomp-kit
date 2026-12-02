@@ -18,7 +18,7 @@ class SetupTranslations(unittest.TestCase):
             'zh_Hant_CN.UTF-8': 'zh-Hant', 'zh-Hans-TW': 'zh-Hans',
             'zh_SG.UTF-8': 'zh-Hans', 'zh': 'zh-Hans', 'pt_PT': 'pt-BR',
             'es-419': 'es', 'ko_KR.UTF-8': 'ko', 'fr-CA': 'fr',
-            'en-AU': 'en', 'C.UTF-8': None, 'ja-JP': None,
+            'en-AU': 'en', 'ru_RU.UTF-8': 'ru', 'C.UTF-8': None, 'ja-JP': None,
         }.items():
             with self.subTest(tag=tag):
                 self.assertEqual(match_language(tag), language)
