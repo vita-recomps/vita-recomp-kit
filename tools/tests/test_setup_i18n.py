@@ -18,7 +18,7 @@ class SetupTranslations(unittest.TestCase):
             'zh_Hant_CN.UTF-8': 'zh-Hant', 'zh-Hans-TW': 'zh-Hans',
             'zh_SG.UTF-8': 'zh-Hans', 'zh': 'zh-Hans', 'pt_PT': 'pt-BR',
             'es-419': 'es', 'ko_KR.UTF-8': 'ko', 'fr-CA': 'fr',
-            'en-AU': 'en', 'ru_RU.UTF-8': 'ru', 'C.UTF-8': None, 'ja-JP': None,
+            'en-AU': 'en', 'ru_RU.UTF-8': 'ru', 'C.UTF-8': None, 'ja-JP': 'ja',
         }.items():
             with self.subTest(tag=tag):
                 self.assertEqual(match_language(tag), language)
@@ -29,10 +29,10 @@ class SetupTranslations(unittest.TestCase):
             with patch('setup_i18n.system_languages', return_value=['ja-JP', 'zh-Hant-HK']):
                 lang = SetupLanguage(pref)
                 self.assertEqual(lang.selection, 'auto')
-                self.assertEqual(lang.text('build'), STRINGS['zh-Hant']['build'])
+                self.assertEqual(lang.text('build'), STRINGS['ja']['build'])
                 lang.select('ko')
                 self.assertEqual(SetupLanguage(pref).text('build'), STRINGS['ko']['build'])
-            with patch('setup_i18n.system_languages', return_value=['ja-JP']):
+            with patch('setup_i18n.system_languages', return_value=['nl-NL']):
                 SetupLanguage(pref).select('auto')
                 self.assertEqual(SetupLanguage(pref).text('build'), STRINGS['en']['build'])
                 pref.write_bytes(b'\xff')
