@@ -291,9 +291,15 @@ def push(a, project):
 
     if modules:
         print(f'copying {len(modules)} modules')
-        device.shell(f'rm -f {files}/ssd_aot_*.so', check=False)
+        build_record = f'{files}/android-build.json'
+        # A partial transfer must not look like a complete PC install to setup.
+        device.shell(f"printf '%s\\n' '{{\"incomplete\":true}}' > {build_record}.tmp"
+                     f' && mv -f {build_record}.tmp {build_record}')
+        device.shell(f'rm -f {files}/ssd_aot_*.so')
         for so in modules:
             device.push(so, f'{files}/')
+        # All modules now come from the PC, so the on-device build stamp is obsolete.
+        device.shell(f'rm -f {build_record}')
 
     if a.driver:
         name = os.path.basename(a.driver)
