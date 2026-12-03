@@ -45,6 +45,21 @@ ANDROID_STAGES = [
 find_licence = dumpinfo.find_licence  # a pkg's licence next to it
 
 
+def is_game_built(game, out):
+    """True when the game has both an installed eboot.bin and a completed build (build.json or
+    recompiled modules), so a failed/aborted install isn't mistaken for a built game."""
+    ids = [game['title_id']] + game.get('other_title_ids', [])
+    has_eboot = any(os.path.exists(os.path.join(out, 'fs', 'ux0', 'app', i, 'eboot.bin')) for i in ids)
+    if not has_eboot:
+        return False
+    if os.path.exists(os.path.join(out, game['id'], 'build.json')):
+        return True
+    try:
+        return any(f.startswith('ssd_aot_') for f in os.listdir(out))
+    except OSError:
+        return False
+
+
 class Part:
     """One part of the dump: a path and, for a pkg (or a dump without one inside), its licence. The
     licence row shows only when it is needed; the whole part can stand aside as included in another
@@ -258,7 +273,7 @@ class Window:
         f.rowconfigure(log.grid_info()['row'], weight=1)
         log.columnconfigure(0, weight=1)
         log.rowconfigure(0, weight=1)
-        self.log = tk.Text(log, height=12, wrap='none', font=('Consolas', 9), state='disabled')
+        self.log = tk.Text(log, height=12, wrap='word', font=('Consolas', 9), state='disabled')
         self.log.grid(row=0, column=0, sticky='nsew')
         sb = ttk.Scrollbar(log, command=self.log.yview)
         sb.grid(row=0, column=1, sticky='ns')
@@ -343,7 +358,7 @@ class Window:
     def start(self):
         parts = [p for p in self.parts + self.addons]
         ids = [self.game['title_id']] + self.game.get('other_title_ids', [])
-        built = any(os.path.exists(os.path.join(self.out, 'fs', 'ux0', 'app', i, 'eboot.bin')) for i in ids)
+        built = is_game_built(self.game, self.out)
         # the game built already: add-ons and mods alone are installed (setup.py builds nothing again)
         addons_only = built and not any(p.path.get().strip() for p in self.parts) and \
             any(p.path.get().strip() for p in self.addons)
@@ -355,12 +370,16 @@ class Window:
             if path and not os.path.exists(path):
                 messagebox.showerror(self.text('setup'), self.text('missing_path', path=path))
                 return
+        part_paths = [p.path.get().strip().strip('"') for p in parts if p.path.get().strip()]
         # only the update, not the game: the install would fail after the downloads (an update alone
         # is fine over a built game)
-        missing = None if built else dumpinfo.missing_game(
-            [p.path.get().strip().strip('"') for p in parts if p.path.get().strip()], ids)
+        missing = None if built else dumpinfo.missing_game(part_paths, ids)
         if missing:
             messagebox.showerror(self.text('setup'), self.text('cannot_install', detail=missing))
+            return
+        missing_upd = dumpinfo.missing_update(part_paths, self.game)
+        if missing_upd:
+            messagebox.showerror('Setup', f'The game can\'t be installed from this: {missing_upd}')
             return
         if built and not addons_only and \
                 not messagebox.askyesno(self.text('setup'), self.text('confirm_rebuild')):
@@ -542,9 +561,7 @@ class AndroidWindow(Window):
                   justify='left').grid(sticky='w', pady=(12, 2))
         self.add_log(f)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
-        built = any(os.path.exists(os.path.join(out, 'fs', 'ux0', 'app', i, 'eboot.bin'))
-                    for i in [game['title_id']] + game.get('other_title_ids', []))
-        if not built:
+        if not is_game_built(game, out):
             self.install['state'] = 'disabled'
             self.set_stage('build_on_pc_first')
 

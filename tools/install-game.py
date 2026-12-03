@@ -167,6 +167,9 @@ def main():
     with open(eboot, 'rb') as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     if p.eboot_sha256 and digest not in p.eboot_sha256:
+        # Don't leave an unsupported app install behind for the launcher to boot on the JIT.
+        if not reuse:
+            shutil.rmtree(os.path.join(fs, 'ux0', 'app', title), ignore_errors=True)
         sys.exit(p.unsupported_eboot(digest, os.path.join(bin_dir, p.id, 'vita3k.log')))
     print(f'eboot.bin ({title}):', p.eboot_sha256.get(digest, digest))
 
