@@ -300,6 +300,34 @@ def account_licences(groups, title_ids):
     return None
 
 
+def missing_update(paths, game):
+    """For a setup's parts (paths): why the parts can't build the game because the game's version is
+    older than game.json's supported version and none of the parts brings its update, else None.
+    Anything inspect() can't read (or a dump without a version in param.sfo) is left to the install."""
+    ids = [game['title_id']] + game.get('other_title_ids', [])
+    entries = []
+    for path in paths:
+        found = inspect(path)
+        if found is None:
+            return None
+        entries += [e for e in found if e['title_id'] in ids]
+    games = [e for e in entries if e['kind'] == 'game']
+    if not games:
+        return None
+    g = games[0]
+    tid = g['title_id']
+    need = supported_version(game, {'game': g, 'update': None})
+    if not need:
+        return None
+    versions = [v for e in entries if e['title_id'] == tid and e['kind'] in ('game', 'update')
+                and (v := version(e['version']))]
+    have = max(versions) if versions else None
+    if have and have < need:
+        return (f'this dump is {tid} version {label(have)}, and this port needs version {label(need)}. '
+                f'Add the {label(need)} update in Update (or give a dump holding both app/{tid} and patch/{tid}).')
+    return None
+
+
 def supported_version(game, info=None):
     """The selected title's update, or the newest version named in game.json's eboot_sha256."""
     content = (info['game'] or info['update']) if info else None

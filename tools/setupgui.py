@@ -44,6 +44,21 @@ ANDROID_STAGES = [
 find_licence = dumpinfo.find_licence  # a pkg's licence next to it
 
 
+def is_game_built(game, out):
+    """True when the game has both an installed eboot.bin and a completed build (build.json or
+    recompiled modules), so a failed/aborted install isn't mistaken for a built game."""
+    ids = [game['title_id']] + game.get('other_title_ids', [])
+    has_eboot = any(os.path.exists(os.path.join(out, 'fs', 'ux0', 'app', i, 'eboot.bin')) for i in ids)
+    if not has_eboot:
+        return False
+    if os.path.exists(os.path.join(out, game['id'], 'build.json')):
+        return True
+    try:
+        return any(f.startswith('ssd_aot_') for f in os.listdir(out))
+    except OSError:
+        return False
+
+
 class Part:
     """One part of the dump: a path and, for a pkg (or a dump without one inside), its licence. The
     licence row shows only when it is needed; the whole part can stand aside as included in another
@@ -164,8 +179,11 @@ class Window:
         self.addon_row = 4
         self.add_button = ttk.Button(dump, text='Add an add-on (DLC) or mod...', command=self.add_addon)
         self.add_button.grid(row=100, column=1, sticky='w', pady=(4, 0))
-        self.hint = ('The update, add-ons and mods (a rePatch folder or zip) are optional. A licence can also '
-                     'be a zRIF typed in. Once the game is built, add-ons and mods can be added alone.')
+        needs_update = bool(game.get('update_versions') or game.get('eboot_sha256_other'))
+        self.hint = (('The update is required unless already inside the game\'s dump; add-ons and mods (a rePatch '
+                      'folder or zip) are optional. ') if needs_update else
+                     'The update, add-ons and mods (a rePatch folder or zip) are optional. ') + (
+            'A licence can also be a zRIF typed in. Once the game is built, add-ons and mods can be added alone.')
         self.dump_note = ttk.Label(dump, foreground='gray', text=self.hint, wraplength=560, justify='left')
         self.dump_note.grid(row=101, column=1, sticky='w')
         self.check_pending = None
@@ -221,7 +239,7 @@ class Window:
         f.rowconfigure(log.grid_info()['row'], weight=1)
         log.columnconfigure(0, weight=1)
         log.rowconfigure(0, weight=1)
-        self.log = tk.Text(log, height=12, wrap='none', font=('Consolas', 9), state='disabled')
+        self.log = tk.Text(log, height=12, wrap='word', font=('Consolas', 9), state='disabled')
         self.log.grid(row=0, column=0, sticky='nsew')
         sb = ttk.Scrollbar(log, command=self.log.yview)
         sb.grid(row=0, column=1, sticky='ns')
@@ -308,7 +326,7 @@ class Window:
     def start(self):
         parts = [p for p in self.parts + self.addons]
         ids = [self.game['title_id']] + self.game.get('other_title_ids', [])
-        built = any(os.path.exists(os.path.join(self.out, 'fs', 'ux0', 'app', i, 'eboot.bin')) for i in ids)
+        built = is_game_built(self.game, self.out)
         # the game built already: add-ons and mods alone are installed (setup.py builds nothing again)
         addons_only = built and not any(p.path.get().strip() for p in self.parts) and \
             any(p.path.get().strip() for p in self.addons)
@@ -322,12 +340,16 @@ class Window:
             if path and not os.path.exists(path):
                 messagebox.showerror('Setup', f'{path} does not exist.')
                 return
+        part_paths = [p.path.get().strip().strip('"') for p in parts if p.path.get().strip()]
         # only the update, not the game: the install would fail after the downloads (an update alone
         # is fine over a built game)
-        missing = None if built else dumpinfo.missing_game(
-            [p.path.get().strip().strip('"') for p in parts if p.path.get().strip()], ids)
+        missing = None if built else dumpinfo.missing_game(part_paths, ids)
         if missing:
             messagebox.showerror('Setup', f'The game can\'t be installed from this: {missing}')
+            return
+        missing_upd = dumpinfo.missing_update(part_paths, self.game)
+        if missing_upd:
+            messagebox.showerror('Setup', f'The game can\'t be installed from this: {missing_upd}')
             return
         if built and not addons_only and \
                 not messagebox.askyesno('Setup', 'The game is built already. Build it again from this dump? '
@@ -391,7 +413,7 @@ class Window:
             self.open['state'] = 'normal'
             self.play.focus_set()
         else:
-            self.stage.set('The setup failed: see the messages above.')
+            self.stage.set('The setup failed: see the messages below.')
 
     def launch(self):
         """Play: the game, which started this window and waits for it, carries on."""
@@ -519,9 +541,7 @@ class AndroidWindow(Window):
                   justify='left').grid(sticky='w', pady=(12, 2))
         self.add_log(f)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
-        built = any(os.path.exists(os.path.join(out, 'fs', 'ux0', 'app', i, 'eboot.bin'))
-                    for i in [game['title_id']] + game.get('other_title_ids', []))
-        if not built:
+        if not is_game_built(game, out):
             self.install['state'] = 'disabled'
             self.stage.set('The game isn\'t built on this computer yet: start it once and build it from your '
                            'dump first.')
@@ -573,7 +593,7 @@ class AndroidWindow(Window):
             self.stage.set(f'Done: start {self.game["name"]} on the device. (On a Snapdragon device it offers '
                            'a better GPU driver the first time.)')
         else:
-            self.stage.set('Copying to the device failed: see the messages above.')
+            self.stage.set('Copying to the device failed: see the messages below.')
 
     def close(self):
         if self.proc and not messagebox.askyesno('Android device', 'Copying is still running. Stop it?'):

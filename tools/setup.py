@@ -631,11 +631,16 @@ def main():
     # a dump without the game itself (only its update) fails at the install: said before the downloads.
     # An update alone is fine when the game is installed in the folder already.
     ids = [game['title_id']] + game.get('other_title_ids', [])
+    install_paths = [parts[k + 1] for k in range(0, len(parts), 2) if parts[k] == '--install']
     if parts and not any(os.path.exists(os.path.join(out, 'fs', 'ux0', 'app', t, 'eboot.bin')) for t in ids):
-        missing = dumpinfo.missing_game([parts[k + 1] for k in range(0, len(parts), 2) if parts[k] == '--install'],
-                                        ids)
+        missing = dumpinfo.missing_game(install_paths, ids)
         if missing:
             sys.exit(f'Not installed: {missing}')
+    # a base-game dump without a required update fails after the downloads: said before them
+    if parts:
+        missing_upd = dumpinfo.missing_update(install_paths, game)
+        if missing_upd:
+            sys.exit(f'Not installed: {missing_upd}')
     # a folder copied straight off a Vita: its licence is the account's, unusable here (ss-delta #13)
     unusable = dumpinfo.account_licences(part_groups(parts), ids) if parts else None
     if unusable:
