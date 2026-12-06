@@ -58,6 +58,7 @@ import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_fingerprint  # noqa: E402
 from gameproject import Project, ico_to_png  # noqa: E402
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -350,6 +351,17 @@ def bundle_toolchain(out, platform):
     shutil.copy2(os.path.join(cache, 'toolchain.json'), dest)
 
 
+def write_native_manifest(out, p, platform):
+    """setup/native-build.json: overall and per-module build fingerprints for fast staleness checks."""
+    kit_dir = os.path.join(out, 'setup', 'kit')
+    with open(os.path.join(kit_dir, 'tools', f'toolchain-{platform}.json'), encoding='utf-8') as f:
+        tc_lock = json.load(f)
+    manifest = build_fingerprint.from_kit_dir(kit_dir, Project(os.path.join(kit_dir, 'game')), tc_lock, platform)
+    path = os.path.join(out, 'setup', 'native-build.json')
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(manifest, f, indent=1)
+
+
 def downloads_dir(out):
     """Where the release's own downloads (Python, wheels) are kept between builds: beside --out."""
     return os.path.join(os.path.dirname(out), 'setup-downloads')
@@ -499,6 +511,7 @@ def build_windows(a, lock, p, out):
     python_windows(lock, out)
     copy_kit(out, p)
     bundle_toolchain(out, 'windows')
+    write_native_manifest(out, p, 'windows')
     finish(a, out, 'zip')
 
 
@@ -523,6 +536,7 @@ def build_linux(a, lock, p, out):
     python_standalone(lock, out)
     copy_kit(out, p)
     bundle_toolchain(out, 'linux')
+    write_native_manifest(out, p, 'linux')
     finish(a, out, 'gztar')
 
 
@@ -557,6 +571,7 @@ def build_macos(a, lock, p, out):
     python_standalone(lock, out)
     copy_kit(out, p)
     bundle_toolchain(out, 'macos')
+    write_native_manifest(out, p, 'macos')
     finish(a, out, 'gztar')
 
 

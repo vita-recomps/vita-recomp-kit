@@ -40,6 +40,13 @@ ANDROID_STAGES = [
     (r'^copying \d+ modules', 'copy_modules'),
     (r'^android done', 'done'),
 ]
+UPDATE_STAGES = [
+    (r'^updating ', 'update_preparing'),
+    (r'^(?:using cached |running the game for )', 'update_reading_code'),
+    (r'^recompiling ', 'translate_code'),
+    (r'^compiling', 'compile_code'),
+    (r'^update done', 'update_done'),
+]
 
 
 find_licence = dumpinfo.find_licence  # a pkg's licence next to it
@@ -209,10 +216,16 @@ class Window:
         buttons.grid(sticky='ew', pady=(12, 0))
         self.install = self.widget(ttk.Button, buttons, 'build', command=self.start)
         self.install.grid(row=0, column=0)
+        self.rebuild_btn = None
+        col = 1
+        if is_game_built(game, out):
+            self.rebuild_btn = self.widget(ttk.Button, buttons, 'rebuild_code', command=self.start_rebuild_installed)
+            self.rebuild_btn.grid(row=0, column=col, padx=(6, 0))
+            col += 1
         self.play = self.widget(ttk.Button, buttons, 'play', command=self.launch, state='disabled')
-        self.play.grid(row=0, column=1, padx=6)
+        self.play.grid(row=0, column=col, padx=6)
         self.open = self.widget(ttk.Button, buttons, 'open_folder', command=self.open_folder, state='disabled')
-        self.open.grid(row=0, column=2)
+        self.open.grid(row=0, column=col + 1)
 
         ttk.Label(f, textvariable=self.stage, font=('Segoe UI', 10, 'bold'), wraplength=720, justify='left').grid(sticky='w', pady=(12, 2))
         self.add_log(f)
@@ -399,12 +412,36 @@ class Window:
         if not WINDOWS and not MACOS and self.steam.get():
             cmd.append('--steam')
         self.install['state'] = 'disabled'
+        if self.rebuild_btn:
+            self.rebuild_btn['state'] = 'disabled'
+        self.stages = STAGES
+        self.bar['maximum'] = len(self.stages) - 1
         self.bar['value'] = 0
         self.set_stage(STAGES[0][1])
         # Windows: a hidden console; Linux and macOS: a process group of its own, so Close can stop all of it
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                      env=dict(os.environ, VITA_RECOMP_CONFIRM_ADDONS='1',
                                               VITA_RECOMP_SETUP_LANGUAGE=self.language.effective_language),
+                                     encoding='utf-8', errors='replace',
+                                     creationflags=NO_WINDOW, start_new_session=not WINDOWS)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.root.after(100, self.poll)
+
+    def start_rebuild_installed(self):
+        """Rebuild native code directly from the installed game in fs/ without re-selecting a dump."""
+        if not messagebox.askyesno(self.text('setup'), self.text('confirm_rebuild_installed')):
+            return
+        python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if WINDOWS else sys.executable
+        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--rebuild', '--exe', self.exe, *self.extra_args]
+        self.install['state'] = 'disabled'
+        if self.rebuild_btn:
+            self.rebuild_btn['state'] = 'disabled'
+        self.stages = UPDATE_STAGES
+        self.bar['maximum'] = len(self.stages) - 1
+        self.bar['value'] = 0
+        self.set_stage(UPDATE_STAGES[0][1])
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     env=dict(os.environ, VITA_RECOMP_SETUP_LANGUAGE=self.language.effective_language),
                                      encoding='utf-8', errors='replace',
                                      creationflags=NO_WINDOW, start_new_session=not WINDOWS)
         threading.Thread(target=self.read, daemon=True).start()
@@ -434,6 +471,8 @@ class Window:
     def finished(self, code):
         self.proc = None
         self.install['state'] = 'normal'
+        if self.rebuild_btn:
+            self.rebuild_btn['state'] = 'normal'
         if code == 0:
             self.built = True
             self.bar['value'] = self.bar['maximum']
@@ -603,6 +642,8 @@ class AndroidWindow(Window):
     def finished(self, code):
         self.proc = None
         self.install['state'] = 'normal'
+        if self.rebuild_btn:
+            self.rebuild_btn['state'] = 'normal'
         if code == 0:
             self.result = 0
             self.built = True
@@ -625,3 +666,119 @@ class AndroidWindow(Window):
             except ProcessLookupError:
                 pass
         self.root.destroy()
+
+
+class UpdateWindow(Window):
+    """Focused automatic update window shown when a newer release changes native build inputs.
+    Starts rebuilding stale modules immediately from the already-installed game and launches the
+    game automatically on completion (unless the user unchecks the option)."""
+
+    def __init__(self, game, setup_py, out, exe, stale_modules, rebuild=False):
+        self.game, self.exe, self.setup_py, self.out = game, exe, setup_py, out
+        self.stale_modules = list(stale_modules)
+        self.rebuild = rebuild
+        self.open_full = False
+        self.root = tk.Tk()
+        self.init_language('update_title')
+        self.root.minsize(720, 0)
+        self.lines = queue.Queue()
+        self.proc = None
+        self.built = False
+        self.result = 1
+        self.stages = UPDATE_STAGES
+        self.stage = tk.StringVar(value='')
+        self.extra_args = []
+        self.auto_launch = tk.BooleanVar(value=True)
+
+        f = ttk.Frame(self.root, padding=12)
+        f.grid(sticky='nsew')
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        f.columnconfigure(0, weight=1)
+        ttk.Label(f, text=game['name'], font=('Segoe UI', 14, 'bold')).grid(sticky='w')
+        self.language_row(f)
+        total = len(game.get('modules') or {}) or len(self.stale_modules)
+        self.widget(ttk.Label, f, 'update_intro',
+                    fields={'count': len(self.stale_modules), 'total': total,
+                            'modules': ', '.join(self.stale_modules)},
+                    wraplength=680, justify='left').grid(sticky='w', pady=(6, 8))
+
+        self.widget(ttk.Checkbutton, f, 'update_auto_launch', variable=self.auto_launch).grid(sticky='w', pady=(0, 8))
+
+        buttons = ttk.Frame(f)
+        buttons.grid(sticky='ew', pady=(4, 0))
+        self.retry = self.widget(ttk.Button, buttons, 'try_again', command=self.start, state='disabled')
+        self.retry.grid(row=0, column=0)
+        self.play = self.widget(ttk.Button, buttons, 'play', command=self.launch, state='disabled')
+        self.play.grid(row=0, column=1, padx=6)
+        self.full_setup = self.widget(ttk.Button, buttons, 'full_setup', command=self.switch_to_full_setup,
+                                      state='disabled')
+        self.full_setup.grid(row=0, column=2, padx=(0, 6))
+        self.cancel_btn = self.widget(ttk.Button, buttons, 'cancel', command=self.close)
+        self.cancel_btn.grid(row=0, column=3)
+        self.open = None
+
+        ttk.Label(f, textvariable=self.stage, font=('Segoe UI', 10, 'bold'), wraplength=680,
+                  justify='left').grid(sticky='w', pady=(12, 2))
+        self.add_log(f)
+        self.root.protocol('WM_DELETE_WINDOW', self.close)
+        self.root.after(150, self.start)
+
+    def start(self):
+        python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if WINDOWS else sys.executable
+        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--exe', self.exe, *self.extra_args]
+        if self.rebuild:
+            cmd.append('--rebuild')
+        self.retry['state'] = 'disabled'
+        self.full_setup['state'] = 'disabled'
+        self.play['state'] = 'disabled'
+        self.bar['value'] = 0
+        self.set_stage(self.stages[0][1])
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     env=dict(os.environ, VITA_RECOMP_SETUP_LANGUAGE=self.language.effective_language),
+                                     encoding='utf-8', errors='replace',
+                                     creationflags=NO_WINDOW, start_new_session=not WINDOWS)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.root.after(100, self.poll)
+
+    def finished(self, code):
+        self.proc = None
+        if code == 0:
+            self.built = True
+            self.bar['value'] = self.bar['maximum']
+            self.set_stage('update_done')
+            if self.auto_launch.get():
+                self.launch()
+                return
+            self.play['state'] = 'normal'
+            self.play.focus_set()
+        else:
+            self.set_stage('update_failed')
+            self.retry['state'] = 'normal'
+            self.full_setup['state'] = 'normal'
+
+    def switch_to_full_setup(self):
+        if self.proc:
+            return
+        self.open_full = True
+        self.root.destroy()
+
+    def close(self):
+        if self.proc and not messagebox.askyesno(self.text('update_title'), self.text('confirm_stop')):
+            return
+        self.result = 2 if self.built else 1
+        if self.proc and WINDOWS:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.proc.pid)], capture_output=True,
+                           creationflags=NO_WINDOW)
+        elif self.proc:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+        if self.open_full:
+            return Window(self.game, self.setup_py, self.out, self.exe).run()
+        return self.result

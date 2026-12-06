@@ -29,6 +29,7 @@ import time
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+import build_fingerprint  # noqa: E402
 import toolchain  # noqa: E402
 from gameproject import Project  # noqa: E402
 
@@ -109,24 +110,39 @@ def build(a, p):
     title, dumps = installed_module_dumps(a.game, p)
     if not title:
         fail(f'{p.name} is not installed')
+    record = os.path.join(a.game, 'android-build.json')
+    existing = build_fingerprint.read_manifest(record)
+    manifest = build_fingerprint.read_manifest(os.path.join(p.root, 'native-build.json'))
+    if manifest.get('modules'):
+        to_build = build_fingerprint.stale_modules(manifest, existing, a.game, title=title)
+    else:
+        to_build = list(p.modules)
+    selected = {m: p.modules[m] for m in to_build if m in p.modules}
+    if len(selected) < len(p.modules):
+        reused = len(p.modules) - len(selected)
+        print(f'Incremental build: rebuilding {len(selected)}/{len(p.modules)} modules '
+              f'({", ".join(selected) or "none"}), reusing {reused}', flush=True)
+
     work = os.path.abspath(a.work)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
-    free = shutil.disk_usage(work).free
-    if free < WORK_SPACE:
-        fail(f'the build needs about {WORK_SPACE // GB} GB of free space on the device ({free / GB:.1f} GB free)')
+    if selected:
+        free = shutil.disk_usage(work).free
+        if free < WORK_SPACE:
+            fail(f'the build needs about {WORK_SPACE // GB} GB of free space on the device ({free / GB:.1f} GB free)')
     elf_dir = os.path.join(work, 'elf')
     os.makedirs(elf_dir)
-    for m, found in dumps.items():
+    for m in selected:
+        found = dumps.get(m)
         if not found:
             fail(f'the game did not load {m} while it ran: dump the modules again')
         shutil.copy2(found[0], os.path.join(elf_dir, m + '.elf'))
 
     start = time.monotonic()
     gen = os.path.join(work, 'generated')
-    for i, (m, target) in enumerate(p.modules.items()):
+    for i, (m, target) in enumerate(selected.items()):
         module_start = time.monotonic()
-        say('step', f'Recompiling {m} ({i + 1}/{len(p.modules)})')
+        say('step', f'Recompiling {m} ({i + 1}/{len(selected)})')
         base = p.recompile_args(m)
         cmd = [sys.executable, os.path.join(KIT, 'recomp', 'recompile.py'), os.path.join(elf_dir, m + '.elf'),
                os.path.join(gen, target), '--progress'] + base
@@ -151,34 +167,40 @@ def build(a, p):
 
     # one job per core, as far as memory allows (a phone with 8 GB gets fewer)
     compile_start = time.monotonic()
-    cpus = os.cpu_count() or 4
-    available = mem_available()
-    jobs = a.jobs or max(1, min(cpus, available // JOB_MEMORY))
-    memory = f'{available / GB:.2f} GiB available' if available else 'available memory unknown'
-    print(f'Compiler resources: {cpus} logical CPUs, {memory}, {jobs} workers', flush=True)
-    say('step', f'Compiling the native code ({jobs} at a time; this takes a while)')
     out = os.path.join(work, 'build')
-    toolchain.build_modules(gen, list(p.modules.values()), out, a.toolchain, jobs, android=True)
+    if selected:
+        cpus = os.cpu_count() or 4
+        available = mem_available()
+        jobs = a.jobs or max(1, min(cpus, available // JOB_MEMORY))
+        memory = f'{available / GB:.2f} GiB available' if available else 'available memory unknown'
+        print(f'Compiler resources: {cpus} logical CPUs, {memory}, {jobs} workers', flush=True)
+        say('step', f'Compiling the native code ({jobs} at a time; this takes a while)')
+        toolchain.build_modules(gen, list(selected.values()), out, a.toolchain, jobs, android=True)
 
     install_start = time.monotonic()
     say('step', 'Putting the modules in place')
-    record = os.path.join(a.game, 'android-build.json')
+    built_names = set()
     modules = {}
-    for module in p.modules.values():
-        name = f'{toolchain.DLL_PREFIX}{module}.so'
-        size = os.path.getsize(os.path.join(out, name))
-        if not size:
-            fail(f'the built module {name} is empty')
+    for mod, target in p.modules.items():
+        name = f'{toolchain.DLL_PREFIX}{target}.so'
+        if mod in selected:
+            size = os.path.getsize(os.path.join(out, name))
+            if not size:
+                fail(f'the built module {name} is empty')
+            built_names.add(name)
+        else:
+            size = os.path.getsize(os.path.join(a.game, name))
         modules[name] = size
 
     # An interrupted replacement must never leave a record that says the modules can be reused.
     # Stage beside the final files because the private build folder may be on a different volume.
-    with tempfile.TemporaryDirectory(prefix='.native-modules-', dir=a.game) as staged:
-        for name in modules:
-            shutil.copy2(os.path.join(out, name), staged)
-        write_build_record(record, {'title': title, 'incomplete': True})
-        for name in modules:
-            os.replace(os.path.join(staged, name), os.path.join(a.game, name))
+    if built_names:
+        with tempfile.TemporaryDirectory(prefix='.native-modules-', dir=a.game) as staged:
+            for name in built_names:
+                shutil.copy2(os.path.join(out, name), staged)
+            write_build_record(record, {'title': title, 'incomplete': True})
+            for name in built_names:
+                os.replace(os.path.join(staged, name), os.path.join(a.game, name))
     for old in glob.glob(os.path.join(a.game, toolchain.DLL_PREFIX + '*.so')):
         if os.path.basename(old) not in modules:
             os.remove(old)
@@ -186,8 +208,13 @@ def build(a, p):
     finish = time.monotonic()
     timings = {'generation': round(compile_start - start, 1), 'compilation': round(install_start - compile_start, 1),
                'install': round(finish - install_start, 1)}
-    write_build_record(record, {'stamp': a.stamp, 'title': title, 'modules': modules, 'seconds': timings,
-                                'minutes': round((finish - start) / 60, 1)})
+    data = {'stamp': a.stamp, 'title': title, 'modules': modules, 'seconds': timings,
+            'minutes': round((finish - start) / 60, 1)}
+    if manifest.get('modules'):
+        data['abi'] = manifest.get('abi')
+        data['native_build_sha256'] = manifest.get('native_build_sha256')
+        data['module_hashes'] = {info['filename']: info['sha256'] for info in manifest['modules'].values()}
+    write_build_record(record, data)
     shutil.rmtree(work, ignore_errors=True)
     print('Build timings ' + ', '.join(f'{phase} {seconds:.1f} s' for phase, seconds in timings.items()), flush=True)
     print(f'built in {(finish - start) / 60:.1f} min', flush=True)

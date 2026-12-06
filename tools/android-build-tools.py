@@ -100,29 +100,15 @@ def zip_tree(z, src, arc, drop=lambda rel: False):
     return count
 
 
+def native_build_manifest(z, project, lock):
+    """Compute overall and per-module native build fingerprints, independent of APK versions and ZIP metadata."""
+    import build_fingerprint
+    return build_fingerprint.from_android_zip(z, project, lock)
+
+
 def native_build_sha256(z, project, lock):
     """Hash the inputs that produce the native modules, independent of APK versions and ZIP metadata."""
-    project_inputs = {
-        'id': project.id,
-        'title_ids': project.title_ids,
-        'eboots': sorted(project.eboot_sha256),
-        'modules': project.modules,
-        'load_bases': project.load_bases,
-        'overrides': project.recomp_overrides,
-    }
-    inputs = {'schema': 1, 'abi': ABI, 'project': project_inputs, 'toolchain': lock}
-    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-    sources = {
-        'kit/tools/android-setup.py',
-        'kit/tools/gameproject.py',
-        'kit/tools/toolchain.py',
-        *(rel.replace(os.sep, '/') for rel in project.build_files()),
-    }
-    sources.update(n for n in z.namelist() if n.startswith('kit/recomp/') and not n.endswith('/'))
-    for name in sorted(sources):
-        digest.update(name.encode('utf-8') + b'\0')
-        digest.update(hashlib.sha256(z.read(name)).digest())
-    return digest.hexdigest()
+    return native_build_manifest(z, project, lock)['native_build_sha256']
 
 
 def main():
@@ -214,18 +200,25 @@ def main():
         # read back: what the device's build opens is all there (0.5.0-0.5.2 of ss-delta and 0.2.0 of utakata
         # shipped without their overrides, and only a device found out)
         needed = ['game.json', *(rel.replace(os.sep, '/') for rel in project.build_files()),
-                  'kit/tools/android-setup.py', 'kit/tools/gameproject.py', 'kit/tools/toolchain.py',
+                  'kit/tools/android-setup.py', 'kit/tools/build_fingerprint.py',
+                  'kit/tools/gameproject.py', 'kit/tools/toolchain.py',
                   'kit/recomp/recompile.py']
         with zipfile.ZipFile(os.path.join(assets, 'buildtools.zip')) as z:
             names = set(z.namelist())
             missing = [n for n in needed if n not in names]
             if missing:
                 sys.exit(f'buildtools.zip lacks {", ".join(missing)}')
-            native_sha256 = native_build_sha256(z, project, lock)
+            manifest = native_build_manifest(z, project, lock)
+        # Embed native-build.json inside buildtools.zip so android-setup.py can diff per-module hashes.
+        with zipfile.ZipFile(os.path.join(assets, 'buildtools.zip'), 'a', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            z.writestr('native-build.json', json.dumps(manifest, indent=1) + '\n')
+            count += 1
         stamp = {k: lock[k] for k in ('python', 'zig', 'capstone', 'pyyaml')}
         stamp['files'] = count
         stamp['zip_sha256'] = toolchain.sha256(os.path.join(assets, 'buildtools.zip'))
-        stamp['native_build_sha256'] = native_sha256
+        stamp['native_build_sha256'] = manifest['native_build_sha256']
+        stamp['native_abi'] = manifest['abi']
+        stamp['native_modules'] = manifest['modules']
         with open(os.path.join(assets, 'buildtools.json'), 'w', encoding='utf-8', newline='\n') as f:
             json.dump(stamp, f, indent=1)
     size = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(out) for f in fs)

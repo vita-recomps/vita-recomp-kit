@@ -145,7 +145,19 @@
       "scan_finishing": "解析を終了しています…",
       "import_save": "Vitaのセーブデータを取り込み中",
       "please_wait": "しばらくお待ちください。",
-      "setup_exit": "セットアップが停止しました（終了コード：{code}）。setup.log を確認してください。"
+      "setup_exit": "セットアップが停止しました（終了コード：{code}）。setup.log を確認してください。",
+      "update_title": "アップデート",
+      "update_intro": "新しいバージョンでは、コンパイル済みコードモジュール {total} 個のうち {count} 個（{modules}）を更新する必要があります。セーブデータ、設定、ゲームファイルは保持されます。ダンプやインターネット接続は不要です。",
+      "update_auto_launch": "完了後にゲームを起動する",
+      "update_preparing": "アップデートを準備しています...",
+      "update_reading_code": "インストール済みのゲームコードを読み込んでいます...",
+      "update_done": "アップデートが完了しました。",
+      "update_failed": "アップデートが完了しませんでした（下のログを確認してください）。",
+      "try_again": "再試行",
+      "full_setup": "フルセットアップ...",
+      "cancel": "キャンセル",
+      "rebuild_code": "コードを再ビルド",
+      "confirm_rebuild_installed": "インストール済みのゲームからコンパイル済みコードを再ビルドしますか？セーブデータと設定は保持されます。"
     },
     "en": {
       "language": "Setup language",
@@ -279,7 +291,19 @@
       "scan_finishing": "Finishing scan…",
       "import_save": "Importing Vita save",
       "please_wait": "Please wait.",
-      "setup_exit": "Setup stopped (exit {code}). See setup.log."
+      "setup_exit": "Setup stopped (exit {code}). See setup.log.",
+      "update_title": "Update",
+      "update_intro": "A new version needs to update {count} of {total} compiled code modules ({modules}). Your saves, settings, and game files are kept. No game dump or internet connection is needed.",
+      "update_auto_launch": "Start the game when finished",
+      "update_preparing": "Preparing update...",
+      "update_reading_code": "Reading the installed game code...",
+      "update_done": "Update complete.",
+      "update_failed": "The update did not finish (see the log below).",
+      "try_again": "Try again",
+      "full_setup": "Full setup...",
+      "cancel": "Cancel",
+      "rebuild_code": "Rebuild code",
+      "confirm_rebuild_installed": "Rebuild the game's compiled code from the installed game? Your saves and settings will be kept."
     },
     "fr": {
       "language": "Langue de l’installation",
@@ -413,7 +437,19 @@
       "scan_finishing": "Fin de l’analyse…",
       "import_save": "Importation de la sauvegarde Vita",
       "please_wait": "Patientez.",
-      "setup_exit": "L’installation s’est arrêtée (code {code}). Consultez setup.log."
+      "setup_exit": "L’installation s’est arrêtée (code {code}). Consultez setup.log.",
+      "update_title": "Mise à jour",
+      "update_intro": "Une nouvelle version doit mettre à jour {count} des {total} modules de code compilé ({modules}). Vos sauvegardes, paramètres et fichiers du jeu sont conservés. Aucun dump ni connexion Internet n'est nécessaire.",
+      "update_auto_launch": "Lancer le jeu une fois terminé",
+      "update_preparing": "Préparation de la mise à jour...",
+      "update_reading_code": "Lecture du code du jeu installé...",
+      "update_done": "Mise à jour terminée.",
+      "update_failed": "La mise à jour n'a pas pu se terminer (voir le journal ci-dessous).",
+      "try_again": "Réessayer",
+      "full_setup": "Installation complète...",
+      "cancel": "Annuler",
+      "rebuild_code": "Recompiler le code",
+      "confirm_rebuild_installed": "Recompiler le code du jeu depuis l'installation existante ? Vos sauvegardes et paramètres seront conservés."
     },
     "es": {
       "language": "Idioma del instalador",
@@ -547,7 +583,19 @@
       "scan_finishing": "Terminando el análisis…",
       "import_save": "Importando partida guardada de Vita",
       "please_wait": "Espera.",
-      "setup_exit": "La instalación se detuvo (código {code}). Consulta setup.log."
+      "setup_exit": "La instalación se detuvo (código {code}). Consulta setup.log.",
+      "update_title": "Actualización",
+      "update_intro": "Una nueva versión necesita actualizar {count} de {total} módulos de código compilado ({modules}). Se conservan tus partidas, ajustes y archivos del juego. No se necesita volcado ni conexión a Internet.",
+      "update_auto_launch": "Iniciar el juego al terminar",
+      "update_preparing": "Preparando la actualización...",
+      "update_reading_code": "Leyendo el código del juego instalado...",
+      "update_done": "Actualización completada.",
+      "update_failed": "La actualización no terminó (consulta el registro abajo).",
+      "try_again": "Reintentar",
+      "full_setup": "Instalación completa...",
+      "cancel": "Cancelar",
+      "rebuild_code": "Recompilar código",
+      "confirm_rebuild_installed": "¿Recompilar el código del juego desde la instalación existente? Se conservarán tus partidas y ajustes."
     },
     "de": {
       "language": "Sprache der Einrichtung",
@@ -681,7 +729,19 @@
       "scan_finishing": "Analyse wird abgeschlossen…",
       "import_save": "Vita-Spielstand wird importiert",
       "please_wait": "Bitte warte.",
-      "setup_exit": "Die Einrichtung wurde beendet (Exitcode {code}). Details stehen in setup.log."
+      "setup_exit": "Die Einrichtung wurde beendet (Exitcode {code}). Details stehen in setup.log.",
+      "update_title": "Aktualisierung",
+      "update_intro": "Eine neue Version muss {count} von {total} kompilierten Codemodulen aktualisieren ({modules}). Spielstände, Einstellungen und Spieldateien bleiben erhalten. Weder Dump noch Internetverbindung sind nötig.",
+      "update_auto_launch": "Spiel nach Abschluss starten",
+      "update_preparing": "Aktualisierung wird vorbereitet...",
+      "update_reading_code": "Installierter Spielcode wird gelesen...",
+      "update_done": "Aktualisierung abgeschlossen.",
+      "update_failed": "Die Aktualisierung konnte nicht abgeschlossen werden (siehe Protokoll unten).",
+      "try_again": "Erneut versuchen",
+      "full_setup": "Vollständiges Setup...",
+      "cancel": "Abbrechen",
+      "rebuild_code": "Code neu erstellen",
+      "confirm_rebuild_installed": "Den kompilierten Spielcode aus der bestehenden Installation neu erstellen? Spielstände und Einstellungen bleiben erhalten."
     },
     "it": {
       "language": "Lingua dell’installazione",
@@ -815,7 +875,19 @@
       "scan_finishing": "Analisi quasi completata…",
       "import_save": "Importazione del salvataggio Vita",
       "please_wait": "Attendi.",
-      "setup_exit": "L’installazione si è interrotta (codice {code}). Consulta setup.log."
+      "setup_exit": "L’installazione si è interrotta (codice {code}). Consulta setup.log.",
+      "update_title": "Aggiornamento",
+      "update_intro": "Una nuova versione deve aggiornare {count} di {total} moduli di codice compilato ({modules}). Salvataggi, impostazioni e file di gioco vengono conservati. Non servono dump né connessione Internet.",
+      "update_auto_launch": "Avvia il gioco al termine",
+      "update_preparing": "Preparazione aggiornamento...",
+      "update_reading_code": "Lettura del codice del gioco installato...",
+      "update_done": "Aggiornamento completato.",
+      "update_failed": "L'aggiornamento non è riuscito (vedi il registro sotto).",
+      "try_again": "Riprova",
+      "full_setup": "Configurazione completa...",
+      "cancel": "Annulla",
+      "rebuild_code": "Ricompila codice",
+      "confirm_rebuild_installed": "Ricompilare il codice dal gioco installato? I salvataggi e le impostazioni verranno conservati."
     },
     "pt-BR": {
       "language": "Idioma da instalação",
@@ -949,7 +1021,19 @@
       "scan_finishing": "Concluindo a análise…",
       "import_save": "Importando dados salvos do Vita",
       "please_wait": "Aguarde.",
-      "setup_exit": "A instalação foi interrompida (código {code}). Consulte setup.log."
+      "setup_exit": "A instalação foi interrompida (código {code}). Consulte setup.log.",
+      "update_title": "Atualização",
+      "update_intro": "Uma nova versão precisa atualizar {count} de {total} módulos de código compilado ({modules}). Seus saves, configurações e arquivos do jogo são mantidos. Não é necessário dump nem conexão com a internet.",
+      "update_auto_launch": "Iniciar o jogo ao concluir",
+      "update_preparing": "Preparando atualização...",
+      "update_reading_code": "Lendo o código do jogo instalado...",
+      "update_done": "Atualização concluída.",
+      "update_failed": "A atualização não foi concluída (veja o registro abaixo).",
+      "try_again": "Tentar novamente",
+      "full_setup": "Instalação completa...",
+      "cancel": "Cancelar",
+      "rebuild_code": "Recompilar código",
+      "confirm_rebuild_installed": "Recompilar o código a partir do jogo instalado? Seus saves e configurações serão mantidos."
     },
     "zh-Hant": {
       "language": "安裝語言",
@@ -1083,7 +1167,19 @@
       "scan_finishing": "即將完成掃描…",
       "import_save": "正在匯入 Vita 存檔",
       "please_wait": "請稍候。",
-      "setup_exit": "安裝已停止（結束代碼 {code}）。詳情請參閱 setup.log。"
+      "setup_exit": "安裝已停止（結束代碼 {code}）。詳情請參閱 setup.log。",
+      "update_title": "更新",
+      "update_intro": "新版本需要更新 {total} 個已編譯程式碼模組中的 {count} 個（{modules}）。您的存檔、設定與遊戲檔案都會保留，不需要遊戲傾印或網際網路連線。",
+      "update_auto_launch": "完成後自動啟動遊戲",
+      "update_preparing": "正在準備更新...",
+      "update_reading_code": "正在讀取已安裝的遊戲程式碼...",
+      "update_done": "更新完成。",
+      "update_failed": "更新未完成（請查看下方紀錄）。",
+      "try_again": "重試",
+      "full_setup": "完整設定...",
+      "cancel": "取消",
+      "rebuild_code": "重建程式碼",
+      "confirm_rebuild_installed": "要從已安裝的遊戲重建編譯程式碼嗎？您的存檔與設定都會保留。"
     },
     "zh-Hans": {
       "language": "安装语言",
@@ -1217,7 +1313,19 @@
       "scan_finishing": "即将完成扫描…",
       "import_save": "正在导入 Vita 存档",
       "please_wait": "请稍候。",
-      "setup_exit": "安装已停止（退出代码 {code}）。详情见 setup.log。"
+      "setup_exit": "安装已停止（退出代码 {code}）。详情见 setup.log。",
+      "update_title": "更新",
+      "update_intro": "新版本需要更新 {total} 个已编译代码模块中的 {count} 个（{modules}）。您的存档、设置和游戏文件都会保留，不需要游戏转储或网络连接。",
+      "update_auto_launch": "完成后自动启动游戏",
+      "update_preparing": "正在准备更新...",
+      "update_reading_code": "正在读取已安装的游戏代码...",
+      "update_done": "更新完成。",
+      "update_failed": "更新未完成（请查看下方日志）。",
+      "try_again": "重试",
+      "full_setup": "完整设置...",
+      "cancel": "取消",
+      "rebuild_code": "重建代码",
+      "confirm_rebuild_installed": "要从已安装的游戏重建编译代码吗？您的存档和设置都会保留。"
     },
     "ko": {
       "language": "설치 언어",
@@ -1351,7 +1459,19 @@
       "scan_finishing": "코드 확인 마무리 중…",
       "import_save": "Vita 저장 데이터 가져오는 중",
       "please_wait": "잠시 기다려 주세요.",
-      "setup_exit": "설치가 중단되었습니다(종료 코드 {code}). setup.log를 확인하세요."
+      "setup_exit": "설치가 중단되었습니다(종료 코드 {code}). setup.log를 확인하세요.",
+      "update_title": "업데이트",
+      "update_intro": "새 버전에서 컴파일된 코드 모듈 {total}개 중 {count}개({modules})를 업데이트해야 합니다. 저장 데이터, 설정 및 게임 파일은 유지되며 덤프나 인터넷 연결이 필요하지 않습니다.",
+      "update_auto_launch": "완료 후 게임 시작",
+      "update_preparing": "업데이트 준비 중...",
+      "update_reading_code": "설치된 게임 코드 읽는 중...",
+      "update_done": "업데이트 완료.",
+      "update_failed": "업데이트를 완료하지 못했습니다(아래 로그 참조).",
+      "try_again": "다시 시도",
+      "full_setup": "전체 설정...",
+      "cancel": "취소",
+      "rebuild_code": "코드 다시 빌드",
+      "confirm_rebuild_installed": "설치된 게임에서 컴파일된 코드를 다시 빌드하시겠습니까? 저장 데이터와 설정은 유지됩니다."
     },
     "ru": {
       "language": "Язык установщика",
@@ -1485,7 +1605,19 @@
       "scan_finishing": "Завершение поиска…",
       "import_save": "Импорт сохранения Vita",
       "please_wait": "Подождите.",
-      "setup_exit": "Установка остановлена (код {code}). См. setup.log."
+      "setup_exit": "Установка остановлена (код {code}). См. setup.log.",
+      "update_title": "Обновление",
+      "update_intro": "Новой версии нужно обновить {count} из {total} скомпилированных модулей кода ({modules}). Сохранения, настройки и файлы игры сохраняются. Дамп игры и интернет не требуются.",
+      "update_auto_launch": "Запустить игру после завершения",
+      "update_preparing": "Подготовка обновления...",
+      "update_reading_code": "Чтение кода установленной игры...",
+      "update_done": "Обновление завершено.",
+      "update_failed": "Обновление не завершено (см. журнал ниже).",
+      "try_again": "Повторить",
+      "full_setup": "Полная установка...",
+      "cancel": "Отмена",
+      "rebuild_code": "Пересобрать код",
+      "confirm_rebuild_installed": "Пересобрать скомпилированный код из установленной игры? Сохранения и настройки будут сохранены."
     }
   }
 }

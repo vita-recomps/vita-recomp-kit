@@ -77,10 +77,11 @@ from pathlib import Path
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import build_fingerprint  # noqa: E402
 import dumpinfo  # noqa: E402
 import offline  # noqa: E402
 import toolchain  # noqa: E402
-from gameproject import EXE_SUFFIX, MACOS, MODULE_SUFFIX, WINDOWS  # noqa: E402
+from gameproject import EXE_SUFFIX, MACOS, MODULE_SUFFIX, Project, WINDOWS  # noqa: E402
 
 # the minimum macOS of the fork's build (CMAKE_OSX_DEPLOYMENT_TARGET) and of the modules (toolchain.py)
 MACOS_MINIMUM = '13.3'
@@ -382,15 +383,51 @@ def read_stamp(game, out):
         return {}
 
 
-def write_stamp(game, out, exe, parts):
-    os.makedirs(os.path.dirname(stamp_path(game, out)), exist_ok=True)
-    with open(stamp_path(game, out), 'w', encoding='utf-8') as f:
-        json.dump({'exe_sha256': sha256(exe), 'built': time.strftime('%Y-%m-%d %H:%M:%S'),
-                   'copy': copy_signature(parts)}, f, indent=1)
+def load_native_manifest(platform, lock):
+    """Read setup/native-build.json when packaged, else compute it from setup/kit."""
+    manifest = build_fingerprint.read_manifest(os.path.join(SETUP, 'native-build.json'))
+    if manifest.get('native_build_sha256') and manifest.get('modules'):
+        return manifest
+    kit_dir = os.path.join(SETUP, 'kit')
+    if os.path.isdir(os.path.join(kit_dir, 'recomp')) and os.path.isfile(os.path.join(GAME, 'game.json')):
+        try:
+            return build_fingerprint.from_kit_dir(kit_dir, Project(GAME), lock, platform)
+        except OSError:
+            pass
+    return {}
 
 
-def built_by_this_release(game, out, exe):
-    return read_stamp(game, out).get('exe_sha256') == sha256(exe)
+def write_stamp(game, out, exe, parts, manifest=None, title=None, existing_copy=None):
+    path = stamp_path(game, out)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {
+        'schema': 2,
+        'exe_sha256': sha256(exe) if os.path.isfile(exe) else '',
+        'built': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'copy': copy_signature(parts) if parts is not None else (existing_copy if existing_copy is not None else []),
+    }
+    if title:
+        data['title'] = title
+    if manifest and manifest.get('native_build_sha256'):
+        data['abi'] = manifest.get('abi')
+        data['native_build_sha256'] = manifest['native_build_sha256']
+        modules = {}
+        for mod, info in (manifest.get('modules') or {}).items():
+            fname = info.get('filename', '')
+            mpath = os.path.join(out, fname)
+            size = os.path.getsize(mpath) if fname and os.path.isfile(mpath) else 0
+            modules[fname] = {'size': size, 'input_sha256': info.get('sha256', '')}
+        data['modules'] = modules
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
+def built_by_this_release(game, out, exe, manifest=None):
+    stamp = read_stamp(game, out)
+    if manifest and manifest.get('native_build_sha256'):
+        return build_fingerprint.is_up_to_date(manifest, stamp, out)
+    return stamp.get('exe_sha256') == sha256(exe)
 
 
 def copy_signature(parts):
@@ -428,11 +465,14 @@ def module_files(game, out):
     return [os.path.join(out, f'ssd_aot_{name}{MODULE_SUFFIX}') for name in game['modules'].values()]
 
 
-def already_built(game, out, exe, parts):
+def already_built(game, out, exe, parts, manifest=None):
     """Built here by this release from the same copy (the same parts), its modules all there: a
     launcher's setup step run again (RecompLauncher runs it for every new release and when the player
     changes their copy) has nothing to do."""
     stamp = read_stamp(game, out)
+    if manifest and manifest.get('native_build_sha256'):
+        return (build_fingerprint.is_up_to_date(manifest, stamp, out)
+                and stamp.get('copy') == copy_signature(parts))
     return (stamp.get('exe_sha256') == sha256(exe) and stamp.get('copy') == copy_signature(parts)
             and all(os.path.exists(m) for m in module_files(game, out)))
 
@@ -555,6 +595,96 @@ def run_logged(cmd, on_line=None):
     return proc.wait()
 
 
+def refresh_macos_applications_copy(game, exe, out):
+    """If the player previously installed a copy in ~/Applications pointing at out, refresh it."""
+    if not MACOS:
+        return
+    copy_app = os.path.join(os.path.expanduser('~'), 'Applications', app_name(game) + '.app')
+    plist_path = os.path.join(copy_app, 'Contents', 'Info.plist')
+    if not os.path.isfile(plist_path):
+        return
+    try:
+        with open(plist_path, 'rb') as f:
+            info = plistlib.load(f)
+        if os.path.abspath(info.get('VitaRecompGameDir', '')) == os.path.abspath(out):
+            app = exe.split('.app' + os.sep)[0] + '.app'
+            if os.path.isdir(app):
+                mac_applications_copy(app, out)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        pass
+
+
+def update_installed(game, opts, exe, platform, manifest, copy_parts=None):
+    """Rebuild only the stale/missing native modules from the already-installed game in OUT/fs.
+    No dump selection and no firmware download needed."""
+    out = OUT
+    log_path = os.path.join(out, game['id'], 'setup.log')
+    if start_log(log_path):
+        print(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {game["name"]} update on {platform} '
+              f'({sys.platform}, Python {sys.version.split()[0]}); log: {log_path}')
+
+    def step(fraction, text):
+        if opts.get('--progress'):
+            print(f'progress {fraction:.2f} {text}', flush=True)
+
+    proj = Project(GAME)
+    title = proj.installed_title(os.path.join(out, 'fs'))
+    if not title:
+        sys.exit(f'{game["name"]} is not installed in {out}: run setup to install from your dump')
+
+    existing = read_stamp(game, out)
+    existing_copy = existing.get('copy', [])
+    if opts.get('--rebuild') or not manifest.get('modules'):
+        stale = list(game['modules'])
+    else:
+        stale = build_fingerprint.stale_modules(manifest, existing, out, title=title)
+
+    if not stale:
+        if not build_fingerprint.is_up_to_date(manifest, existing, out, title=title):
+            write_stamp(game, out, exe, copy_parts, manifest=manifest, title=title, existing_copy=existing_copy)
+        print('Already up to date')
+        step(1.0, 'Already built')
+        return 0
+
+    total = len(game['modules'])
+    print(f'updating {len(stale)}/{total} modules: {", ".join(stale)}', flush=True)
+    step(0.05, f'Updating {len(stale)} of {total} modules')
+
+    cache = os.path.abspath(opts['--cache']) if opts.get('--cache') else os.path.join(SETUP, 'downloads')
+    work = os.path.join(SETUP, 'work')
+    jobs = opts.get('--jobs') or str(max(1, min(os.cpu_count() or 4, 6)))
+    tc_dir = pc_toolchain(cache, platform)
+
+    py = [sys.executable, '-I', '-u']
+    install = py + [os.path.join(TOOLS, 'install-game.py'), '--project', GAME, '--bin', out,
+                    '--exe', exe, '--work', work, '--toolchain', tc_dir, '--out', out, '--jobs', jobs,
+                    '--reuse-installed', '--modules', ','.join(stale)]
+    steps = [('using cached', 0.20, 'Using cached module files'),
+             ('running the game', 0.15, 'Reading the game\'s code'),
+             ('recompiling', 0.35, 'Recompiling updated code'),
+             ('compiling', 0.55, 'Compiling updated code (this takes a moment)')]
+
+    def install_step(line):
+        for i, (prefix, fraction, text) in enumerate(steps):
+            if line.startswith(prefix):
+                step(fraction, text)
+                del steps[:i + 1]
+                break
+
+    if run_logged(install, install_step):
+        sys.exit(f'the update failed (see above, also in {log_path}; its work files are in {work})')
+
+    step(0.95, 'Finishing update')
+    remove(work)
+    if not opts.get('--cache'):
+        remove(cache)
+    write_stamp(game, out, exe, copy_parts, manifest=manifest, title=title, existing_copy=existing_copy)
+    refresh_macos_applications_copy(game, exe, out)
+    print(f'\nupdate done: {game["name"]} is up to date in {out}', flush=True)
+    step(1.0, 'Done')
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
     with open(os.path.join(GAME, 'game.json'), encoding='utf-8') as f:
@@ -582,12 +712,14 @@ def main():
             opts[rest[j]] = rest[j + 1]
             j += 2
         elif rest[j] in ('--accept-microsoft-license', '--shortcut', '--steam', '--add-to-steam', '--console',
-                         '--progress', '--android', '--accept-android-sdk-license', '--push-only', '--rebuild'):
+                         '--progress', '--android', '--accept-android-sdk-license', '--push-only', '--rebuild',
+                         '--update'):
             opts[rest[j]] = True
             j += 1
         else:
             sys.exit(__doc__)
     exe = os.path.abspath(opts['--exe']) if opts.get('--exe') else game_exe(game)
+    manifest = load_native_manifest(platform, lock)
     # files the downloads are taken from first: --offline, and the game folder's offline/ unasked
     offline_paths = offline_given + ([OFFLINE] if os.path.isdir(OFFLINE) and OFFLINE not in offline_given else [])
     offline.use(offline_paths)
@@ -600,6 +732,23 @@ def main():
                      '"Add a Non-Steam Game"')
         print(add_to_steam(desktop_entry(exe, game, OUT, False)[0]))
         return
+    if opts.get('--update') and not parts and not opts.get('--android'):
+        if not opts.get('--console') and not opts.get('--progress'):
+            import setupgui
+            proj = Project(GAME)
+            title = proj.installed_title(os.path.join(OUT, 'fs'))
+            existing = read_stamp(game, OUT)
+            stale = (list(game['modules']) if opts.get('--rebuild') or not manifest.get('modules')
+                     else build_fingerprint.stale_modules(manifest, existing, OUT, title=title))
+            if not stale:
+                if title and not build_fingerprint.is_up_to_date(manifest, existing, OUT, title=title):
+                    write_stamp(game, OUT, exe, None, manifest=manifest, title=title,
+                                existing_copy=existing.get('copy', []))
+                sys.exit(0)
+            w = setupgui.UpdateWindow(game, os.path.abspath(__file__), OUT, exe, stale,
+                                      rebuild=bool(opts.get('--rebuild')))
+            sys.exit(w.run())
+        sys.exit(update_installed(game, opts, exe, platform, manifest))
     device_opts = [k for k in ('--serial', '--pair', '--connect') if opts.get(k)]
     if opts.get('--android') and not parts and not opts.get('--console') and not device_opts:
         import setupgui
@@ -648,7 +797,7 @@ def main():
     note_other_region_addons(parts, out, ids)
 
     # built here by this release from these same parts: nothing to do, unless --rebuild
-    same_copy = parts and not opts.get('--android') and not opts.get('--rebuild') and already_built(game, out, exe, parts)
+    same_copy = parts and not opts.get('--android') and not opts.get('--rebuild') and already_built(game, out, exe, parts, manifest)
     # Reimporting a mod may restore a removed package or select its language again.
     if same_copy and any({entry['kind'] for entry in (dumpinfo.inspect(g[0]) or [])} != {'mod'}
                          for g in part_groups(parts)):
@@ -657,10 +806,22 @@ def main():
         step(1.0, 'Already built')
         return
 
+    # RecompLauncher / CLI fast-path: same dump already installed in fs/, only native code changed.
+    stamp = read_stamp(game, out)
+    if (parts and not opts.get('--android') and not opts.get('--rebuild')
+            and manifest.get('native_build_sha256')
+            and stamp.get('copy') == copy_signature(parts)
+            and Project(GAME).installed_title(os.path.join(out, 'fs'))
+            and not build_fingerprint.is_up_to_date(manifest, stamp, out)
+            and any({entry['kind'] for entry in (dumpinfo.inspect(g[0]) or [])} != {'mod'}
+                    for g in part_groups(parts))):
+        print('\nThe game is installed already: updating only the changed compiled code')
+        return update_installed(game, opts, exe, platform, manifest, copy_parts=parts)
+
     # the game built here by this release, and the parts bring only add-ons or mods (a launcher's
     # setup run again for a new add-on): those installed, nothing downloaded or built again
     addons = addon_parts(parts, out) if parts and not opts.get('--android') and \
-        built_by_this_release(game, out, exe) else None
+        built_by_this_release(game, out, exe, manifest) else None
     if addons:
         print('\nThe game is built here already: installing only the add-ons and mods')
         for n, g in enumerate(addons):
@@ -675,7 +836,8 @@ def main():
                 sys.exit(f'installing {g[0]} failed: {why}\nMore in {log}' if why
                          else f'installing {g[0]} failed (the game\'s log: {log})')
         warn_encrypted_addons(out)
-        write_stamp(game, out, exe, parts)  # these parts now, so the same run again has nothing to do
+        write_stamp(game, out, exe, parts, manifest=manifest,
+                    title=Project(GAME).installed_title(os.path.join(out, 'fs')))  # these parts now, so the same run again has nothing to do
         print('\ndone: installed')
         step(1.0, 'Done')
         return
@@ -724,17 +886,18 @@ def main():
         # the work files stay, for a look at what went wrong; the next build replaces them
         sys.exit(f'the setup failed (see above, also in {log_path}; its work files are in {work})')
 
-    # nothing of the build is left outside what the game needs: the work files (generated code), the
-    # modules as the game loaded them, and the downloads (unless --cache keeps them)
+    # nothing of the build is left outside what the game needs: the work files (generated code)
+    # and the downloads (unless --cache keeps them). elfdumps/ is kept so future updates can
+    # rebuild changed modules without re-running the game or asking for the dump again.
     step(0.95, 'Cleaning up')
     remove(work)
-    remove(os.path.join(out, game['id'], 'elfdumps'))
     if not opts.get('--cache'):
         remove(cache)
     warn_encrypted_addons(out)
     # what built it, from what: a later run with the same parts has nothing to do, one with only add-ons
     # or mods installs them without building again
-    write_stamp(game, out, exe, parts)
+    write_stamp(game, out, exe, parts, manifest=manifest,
+                title=Project(GAME).installed_title(os.path.join(out, 'fs')))
 
     if opts.get('--shortcut') and WINDOWS:
         lnk = desktop_shortcut(exe, game['name'])
@@ -904,7 +1067,6 @@ def android(game, opts, exe, platform, interactive, built=False):
         if run_logged(cmd):
             sys.exit(f'building the modules for Android failed (see above; its work files are in {work})')
         remove(work)
-        remove(os.path.join(OUT, game['id'], 'elfdumps'))
 
     print('\nandroid 2/3 adb')
     server_in_use = droid.adb_server_in_use()

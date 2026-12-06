@@ -39,11 +39,13 @@ usage:
 import argparse
 import glob
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -93,12 +95,14 @@ def main():
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--android', default='')
     ap.add_argument('--android-only', action='store_true')
+    ap.add_argument('--reuse-installed', action='store_true')
+    ap.add_argument('--modules', default='', help='comma-separated subset of modules to rebuild')
     a = ap.parse_args(rest)
     if a.android and not toolchain.zig_executable(a.android):
         sys.exit(f'--android {a.android}: no zig there (python -I toolchain.py fetch <lock file> {a.android})')
     if a.android_only and not a.android:
         sys.exit('--android-only needs --android <toolchain dir>')
-    reuse = '--install' not in content and a.android_only
+    reuse = '--install' not in content and (a.android_only or a.reuse_installed)
     if '--install' not in content and not reuse:
         sys.exit('nothing to install: --install <game dump>')
     if not reuse and not a.firmware:
@@ -174,27 +178,39 @@ def main():
     print(f'eboot.bin ({title}):', p.eboot_sha256.get(digest, digest))
 
     recompiled_dir = os.path.join(work, 'build')
-    if not a.no_recompile and p.modules:
+    selected_modules = p.modules
+    if a.modules:
+        wanted = [m.strip() for m in a.modules.split(',') if m.strip()]
+        unknown = [m for m in wanted if m not in p.modules]
+        if unknown:
+            sys.exit(f'unknown module(s) in --modules: {", ".join(unknown)}')
+        selected_modules = {m: p.modules[m] for m in p.modules if m in wanted}
+
+    if not a.no_recompile and selected_modules:
         # 3. the modules' ELFs, written as the game loads them (on the JIT: nothing recompiled yet)
         dumps = os.path.join(bin_dir, p.id, 'elfdumps', title)
-        for old in glob.glob(os.path.join(dumps, '*.elf')):
-            os.remove(old)
-        seconds = a.dump_seconds or p.dump_seconds
-        print(f'running the game for {seconds} s to write the modules')
-        # on the JIT; dynarmic notes every memory fault it passes on to Vita3K (Linux: thousands, harmless)
-        front_end(['--dump-elfs', str(seconds)], {'SSD_AOT': 'none', 'SSD_AOT_NATIVE': '0'},
-                  re.compile(r'^Unhandled SIG(SEGV|BUS) at '))
+        have_cached = reuse and all(glob.glob(os.path.join(dumps, f'*_{m}.elf')) for m in selected_modules)
+        if have_cached:
+            print(f'using cached module dumps in {dumps}')
+        else:
+            for old in glob.glob(os.path.join(dumps, '*.elf')):
+                os.remove(old)
+            seconds = a.dump_seconds or p.dump_seconds
+            print(f'running the game for {seconds} s to write the modules')
+            # on the JIT; dynarmic notes every memory fault it passes on to Vita3K (Linux: thousands, harmless)
+            front_end(['--dump-elfs', str(seconds)], {'SSD_AOT': 'none', 'SSD_AOT_NATIVE': '0'},
+                      re.compile(r'^Unhandled SIG(SEGV|BUS) at '))
         elf_dir = os.path.join(work, 'elf')
         os.makedirs(elf_dir, exist_ok=True)
-        for m in p.modules:
+        for m in selected_modules:
             found = glob.glob(os.path.join(dumps, f'*_{m}.elf'))
             if not found:
-                sys.exit(f'the game did not load {m} within {seconds} s: try a longer --dump-seconds')
+                sys.exit(f'the game did not load {m} within {a.dump_seconds or p.dump_seconds} s: try a longer --dump-seconds')
             shutil.copy2(found[0], os.path.join(elf_dir, m + '.elf'))
 
         # 4. recompile and build
         gen = os.path.join(work, 'generated')
-        for m, target in p.modules.items():
+        for m, target in selected_modules.items():
             print('recompiling', m)
             base = p.recompile_args(m)
             # recompile.py needs its own folder on the path, so it runs without -I
@@ -209,11 +225,11 @@ def main():
         if a.android_only:
             pass
         elif a.toolchain:
-            toolchain.build_modules(gen, list(p.modules.values()), recompiled_dir, a.toolchain, a.jobs)
+            toolchain.build_modules(gen, list(selected_modules.values()), recompiled_dir, a.toolchain, a.jobs)
         else:
             env = msvc.environment()
             if subprocess.run(['cmake', '-S', RECOMP, '-B', recompiled_dir, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                               f'-DGENERATED_DIR={gen}', '-DRECOMP_MODULES=' + ';'.join(p.modules.values()),
+                               f'-DGENERATED_DIR={gen}', '-DRECOMP_MODULES=' + ';'.join(selected_modules.values()),
                                '-DRECOMP_TESTS=OFF', f'-DRECOMP_JOBS={a.jobs}'], env=env,
                               capture_output=True).returncode:
                 sys.exit('configuring the recompiled modules failed')
@@ -222,17 +238,48 @@ def main():
         if a.android:
             if not a.android_only:
                 print('compiling for Android (this takes a while too)')
-            toolchain.build_modules(gen, list(p.modules.values()), os.path.join(work, 'build-android'), a.android,
+            toolchain.build_modules(gen, list(selected_modules.values()), os.path.join(work, 'build-android'), a.android,
                                     a.jobs, android=True)
 
     # 5. the folder; the Vita file system is its own fs/, the ini's default (--android-only: as it is)
-    dist = [sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'make-dist.py'),
-            '--project', p.root, '--out', out]
-    dist += ['--bin', bin_dir] if a.bin else []
-    dist += ['--exe', exe] if a.exe else []
-    dist += ['--recompiled-dir', recompiled_dir] if not a.no_recompile and p.modules else ['--no-recompiled']
-    dist += ['--no-jit'] if a.no_jit else []
-    code = 0 if a.android_only else subprocess.run(dist).returncode
+    if a.reuse_installed and not a.android_only:
+        code = 0
+        if not a.no_recompile and selected_modules:
+            from gameproject import MODULE_SUFFIX
+            built_files = [f'{toolchain.DLL_PREFIX}{target}{MODULE_SUFFIX}' for target in selected_modules.values()]
+            for name in built_files:
+                src = os.path.join(recompiled_dir, name)
+                if not os.path.isfile(src) or os.path.getsize(src) == 0:
+                    sys.exit(f'the built module {name} is missing or empty')
+            # Atomic swap beside out so an interrupted replacement never leaves partial modules.
+            with tempfile.TemporaryDirectory(prefix='.native-modules-', dir=out) as staged:
+                for name in built_files:
+                    shutil.copy2(os.path.join(recompiled_dir, name), os.path.join(staged, name))
+                stamp_file = os.path.join(out, p.id, 'build.json')
+                if os.path.exists(stamp_file):
+                    try:
+                        with open(stamp_file, encoding='utf-8') as f:
+                            existing_stamp = json.load(f)
+                    except (OSError, ValueError):
+                        existing_stamp = {}
+                    existing_stamp['incomplete'] = True
+                    with open(stamp_file + '.tmp', 'w', encoding='utf-8') as f:
+                        json.dump(existing_stamp, f, indent=1)
+                    os.replace(stamp_file + '.tmp', stamp_file)
+                for name in built_files:
+                    os.replace(os.path.join(staged, name), os.path.join(out, name))
+            expected_all = {f'{toolchain.DLL_PREFIX}{target}{MODULE_SUFFIX}' for target in p.modules.values()}
+            for old in glob.glob(os.path.join(out, f'{toolchain.DLL_PREFIX}*{MODULE_SUFFIX}')):
+                if os.path.basename(old) not in expected_all:
+                    os.remove(old)
+    else:
+        dist = [sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'make-dist.py'),
+                '--project', p.root, '--out', out]
+        dist += ['--bin', bin_dir] if a.bin else []
+        dist += ['--exe', exe] if a.exe else []
+        dist += ['--recompiled-dir', recompiled_dir] if not a.no_recompile and selected_modules else ['--no-recompiled']
+        dist += ['--no-jit'] if a.no_jit else []
+        code = 0 if a.android_only else subprocess.run(dist).returncode
     if code == 0 and a.android and not a.no_recompile and p.modules:
         # the Android modules beside the folder's fs/, for android.py push
         android_dir = os.path.join(out, 'android')
