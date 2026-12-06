@@ -13,6 +13,8 @@ instruction of a recompiled function, or nothing is written:
                 thread_local variables the overrides share)"],
    "overrides": [{"address": "8153f31a", "insn": "vmov.f32 s2, #1.000000e+00",
                   "code": ["ctx->vfp.f[2] = ...;"], "why": "what it fixes"}],
+                 ("address" may also be a {code_size_hex: addr_hex} map for builds whose text
+                 section size differs, e.g. regional eboot variants)
    "features": ["names the module reports (runtime/aot_dll.cpp armrecomp_aot_features), so that the
                 host can tell a module built with the fixes from an older one"]}
 
@@ -52,8 +54,18 @@ def translatable(f, mod):
 
 
 class Override:
-    def __init__(self, entry):
-        self.address = int(str(entry['address']), 16)
+    def __init__(self, entry, code_size=None, path=''):
+        addr = entry['address']
+        if isinstance(addr, dict):
+            if code_size is None:
+                sys.exit(f'{path}: variant override requires code_size')
+            by_size = {int(str(k), 16): int(str(v), 16) for k, v in addr.items()}
+            if code_size not in by_size:
+                sys.exit(f'{path}: no override address for code size 0x{code_size:x} '
+                         f'(have {", ".join(f"0x{k:x}" for k in sorted(by_size))})')
+            self.address = by_size[code_size]
+        else:
+            self.address = int(str(addr), 16)
         self.insn = entry['insn']
         code = entry['code']
         self.code = [code] if isinstance(code, str) else list(code)
@@ -61,13 +73,13 @@ class Override:
         self.used = False
 
 
-def load_overrides(path):
+def load_overrides(path, code_size=None):
     """--overrides: (address -> Override, prelude lines, feature names)"""
     with open(path, encoding='utf-8') as fh:
         doc = json.load(fh)
     overrides = {}
     for entry in doc.get('overrides', []):
-        ov = Override(entry)
+        ov = Override(entry, code_size=code_size, path=path)
         if ov.address in overrides:
             sys.exit(f'{path}: two overrides at {ov.address:08x}')
         overrides[ov.address] = ov
@@ -111,13 +123,12 @@ def main():
     load_base = int(args[args.index('--load-base') + 1], 16) if '--load-base' in args else None
     if '--only' in args:
         only = {int(x, 16) for x in args[args.index('--only') + 1].split(',')}
-    overrides, prelude, features = {}, [], []
-    if '--overrides' in args:
-        overrides, prelude, features = load_overrides(args[args.index('--overrides') + 1])
+    overrides_path = args[args.index('--overrides') + 1] if '--overrides' in args else None
     progress = '--progress' in args
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
     mod = Module(elf, load_base=load_base)
+    overrides, prelude, features = load_overrides(overrides_path, len(mod.inv.code)) if overrides_path else ({}, [], [])
     print(f'decoded in {time.time() - t0:.0f} s', flush=True)
 
     reasons = collections.Counter()
