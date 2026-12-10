@@ -11,6 +11,7 @@ game.json:
     "eboot_sha256": {"<sha256>": "1.02"},     the eboot.bin builds the port supports
     "eboot_sha256_other": {"<sha256>": "1.00"},   other builds, named when the setup refuses one (a game
                                               installed without its update)
+    "update_versions": {"PCSE00015": "1.02"},   optional title-specific update versions for setup hints
     "modules": {"eboot": "eboot", "libc": "libc", "sysmodule": "fw_sysmodule"},
                                               module as dumped -> generated/<name> (recompiled)
     "load_bases": {"adhoc_matching": "80757000"},   modules recompiled for another address
@@ -126,8 +127,10 @@ class Project:
             return (f'eboot.bin is the game\'s version {other}, not one this port supports ({supported}): its update '
                     f'wasn\'t installed over it. Give the update with the game (a dump holding both app/ and patch/, '
                     f'or the update as a part of its own); {log} says why it wasn\'t installed')
-        return (f'eboot.bin is not a build this port supports ({supported}; SHA-256 {digest}): '
-                'install the game\'s update with it')
+        return (f'eboot.bin is not a build this port supports ({supported}; SHA-256 {digest}): this dump\'s '
+                'executable is not one of the retail builds, decrypted as a NoNpDrm dump keeps it (a repack or '
+                'a dump left encrypted carries another one). Use a decrypted dump, or the PSN pkg with its '
+                'licence, as the install guide says')
 
     def installed_title(self, fs):
         """The title ID of the game installed in a Vita file system (ux0/app/<id>/eboot.bin), or None."""

@@ -311,7 +311,7 @@ class Window:
         info = dumpinfo.summary(found, ids) if found is not None else None
         game.needs_licence = bool(info and info['game'] and not info['game']['licence'])
         game.show_licence()
-        need = dumpinfo.supported_version(self.game)
+        need = dumpinfo.supported_version(self.game, info)
         have = info['version'] if info else None
         update.set_included(self.text('included_update', version=dumpinfo.label(have))
                             if info and info['game'] and have and need and have >= need else '')
@@ -389,6 +389,10 @@ class Window:
         missing = None if built else dumpinfo.missing_game(part_paths, ids)
         if missing:
             messagebox.showerror(self.text('setup'), self.text('cannot_install', detail=missing))
+            return
+        missing_upd = dumpinfo.missing_update(part_paths, self.game)
+        if missing_upd:
+            messagebox.showerror('Setup', f'The game can\'t be installed from this: {missing_upd}')
             return
         missing_upd = dumpinfo.missing_update(part_paths, self.game)
         if missing_upd:
