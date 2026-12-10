@@ -127,8 +127,10 @@ class Project:
             return (f'eboot.bin is the game\'s version {other}, not one this port supports ({supported}): its update '
                     f'wasn\'t installed over it. Give the update with the game (a dump holding both app/ and patch/, '
                     f'or the update as a part of its own); {log} says why it wasn\'t installed')
-        return (f'eboot.bin is not a build this port supports ({supported}; SHA-256 {digest}): '
-                'install the game\'s update with it')
+        return (f'eboot.bin is not a build this port supports ({supported}; SHA-256 {digest}): this dump\'s '
+                'executable is not one of the retail builds, decrypted as a NoNpDrm dump keeps it (a repack or '
+                'a dump left encrypted carries another one). Use a decrypted dump, or the PSN pkg with its '
+                'licence, as the install guide says')
 
     def installed_title(self, fs):
         """The title ID of the game installed in a Vita file system (ux0/app/<id>/eboot.bin), or None."""
