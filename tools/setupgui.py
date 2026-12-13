@@ -192,6 +192,10 @@ class Window:
         self.dump_note.grid(row=101, column=1, sticky='w')
         self.check_pending = None
         self.parts[0].path.trace_add('write', self.watch_dump)
+        self.extra_options = None
+        if game.get('setup_extension'):
+            import importlib
+            self.extra_options = importlib.import_module(game['setup_extension']).options(f, out)
 
         # files the downloads are taken from (setup.py --offline): a folder --download-only made, the PUPs
         files = self.widget(ttk.LabelFrame, f, 'offline_title', padding=8)
@@ -370,11 +374,16 @@ class Window:
 
     def start(self):
         parts = [p for p in self.parts + self.addons]
+        try:
+            options = self.extra_options() if self.extra_options else []
+        except ValueError as exc:
+            messagebox.showerror(self.text('setup'), str(exc))
+            return
         ids = [self.game['title_id']] + self.game.get('other_title_ids', [])
         built = is_game_built(self.game, self.out)
         # the game built already: add-ons and mods alone are installed (setup.py builds nothing again)
         addons_only = built and not any(p.path.get().strip() for p in self.parts) and \
-            any(p.path.get().strip() for p in self.addons)
+            (bool(options) or any(p.path.get().strip() for p in self.addons))
         if not parts[0].path.get().strip() and not addons_only:
             messagebox.showerror(self.text('setup'), self.text('choose_game_built' if built else 'choose_game'))
             return
@@ -402,6 +411,7 @@ class Window:
                 not messagebox.askyesno(self.text('setup'), self.text('confirm_rebuild')):
             return
         args = [a for p in parts for a in p.args()]
+        args += options
         folder = self.offline.get().strip().strip('"')
         if folder and not os.path.exists(folder):
             messagebox.showerror(self.text('setup'), self.text('missing_path', path=folder))

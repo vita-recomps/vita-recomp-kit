@@ -78,6 +78,9 @@ class Project:
         self.load_bases = g.get('load_bases', {})
         self.recomp_overrides = g.get('recomp_overrides', {})
         self.dump_seconds = g.get('dump_seconds', 45)
+        self.setup_extension = g.get('setup_extension')
+        if self.setup_extension and not self.setup_extension.isidentifier():
+            sys.exit('setup_extension must name a Python module in the project tools directory')
         if WINDOWS:
             self.dist_readme, self.dist_files = g.get('dist_readme'), g.get('dist_files', {})
         elif MACOS:

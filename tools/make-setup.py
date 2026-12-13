@@ -329,6 +329,12 @@ def copy_kit(out, p):
     game = os.path.join(kit, 'game')
     os.makedirs(game)
     shutil.copy2(os.path.join(p.root, 'game.json'), game)
+    if p.setup_extension:
+        extension = p.setup_extension + '.py'
+        dest = os.path.join(kit, 'tools', extension)
+        if os.path.exists(dest):
+            sys.exit(f'setup extension conflicts with kit tool: {extension}')
+        shutil.copy2(os.path.join(p.root, 'tools', extension), dest)
     # the files a build reads (the same list android-build-tools.py packs), checked first: a module whose
     # overrides Android can't load is refused here, before any release carries them
     p.check_build_files()

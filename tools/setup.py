@@ -689,6 +689,15 @@ def main():
     argv = sys.argv[1:]
     with open(os.path.join(GAME, 'game.json'), encoding='utf-8') as f:
         game = json.load(f)
+    # Optional desktop import UI and post-install work from the packaged project.
+    if game.get('setup_extension') and '--android' not in argv:
+        import importlib
+        extension = importlib.import_module(game['setup_extension'])
+        return extension.run(argv, OUT, lambda args: setup(args, game))
+    return setup(argv, game)
+
+
+def setup(argv, game):
     platform = 'windows' if WINDOWS else 'macos' if MACOS else 'linux'
     lock_path = os.path.join(TOOLS, f'toolchain-{platform}.json')
     with open(lock_path, encoding='utf-8') as f:
