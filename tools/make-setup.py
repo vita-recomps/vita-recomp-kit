@@ -329,8 +329,13 @@ def copy_kit(out, p):
     game = os.path.join(kit, 'game')
     os.makedirs(game)
     shutil.copy2(os.path.join(p.root, 'game.json'), game)
-    if p.setup_extension:
-        extension = p.setup_extension + '.py'
+    # Keep presentation-only metadata outside gameproject.py, a native build input.
+    with open(os.path.join(game, 'game.json'), encoding='utf-8') as f:
+        module = json.load(f).get('setup_extension')
+    if module:
+        if not isinstance(module, str) or not module.isidentifier():
+            sys.exit('setup_extension must name a Python module in the project tools directory')
+        extension = module + '.py'
         dest = os.path.join(kit, 'tools', extension)
         if os.path.exists(dest):
             sys.exit(f'setup extension conflicts with kit tool: {extension}')
