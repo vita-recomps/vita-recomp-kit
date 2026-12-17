@@ -614,6 +614,24 @@ def refresh_macos_applications_copy(game, exe, out):
         pass
 
 
+def compile_jobs(opts):
+    """How many generated files to compile at once: the player's --jobs, else as many as the CPU
+    and the memory allow. A compile job peaks around 2 GB (toolchain.JOB_MEMORY); six of them on a
+    PC with little memory exhaust it, and Windows then kills the compiler without a message (ss-delta
+    #84). The choice goes into the log, so a slow build says why."""
+    if opts.get('--jobs'):
+        return str(opts['--jobs'])
+    jobs = max(1, min(os.cpu_count() or 4, 6))
+    avail = toolchain.mem_available()
+    if avail:
+        jobs = min(jobs, max(1, avail // toolchain.JOB_MEMORY))
+        print(f'compiling with up to {jobs} job{"s" if jobs != 1 else ""} '
+              f'({avail / 2**30:.1f} GiB of memory available; each job peaks around 2 GiB)', flush=True)
+    else:
+        print(f'compiling with up to {jobs} jobs (available memory unknown)', flush=True)
+    return str(jobs)
+
+
 def update_installed(game, opts, exe, platform, manifest, copy_parts=None):
     """Rebuild only the stale/missing native modules from the already-installed game in OUT/fs.
     No dump selection and no firmware download needed."""
@@ -652,7 +670,7 @@ def update_installed(game, opts, exe, platform, manifest, copy_parts=None):
 
     cache = os.path.abspath(opts['--cache']) if opts.get('--cache') else os.path.join(SETUP, 'downloads')
     work = os.path.join(SETUP, 'work')
-    jobs = opts.get('--jobs') or str(max(1, min(os.cpu_count() or 4, 6)))
+    jobs = compile_jobs(opts)
     tc_dir = pc_toolchain(cache, platform)
 
     py = [sys.executable, '-I', '-u']
@@ -746,7 +764,7 @@ def main():
                                 existing_copy=existing.get('copy', []))
                 sys.exit(0)
             w = setupgui.UpdateWindow(game, os.path.abspath(__file__), OUT, exe, stale,
-                                      rebuild=bool(opts.get('--rebuild')))
+                                      rebuild=bool(opts.get('--rebuild')), jobs=opts.get('--jobs'))
             sys.exit(w.run())
         sys.exit(update_installed(game, opts, exe, platform, manifest))
     device_opts = [k for k in ('--serial', '--pair', '--connect') if opts.get(k)]
@@ -755,7 +773,7 @@ def main():
         sys.exit(setupgui.AndroidWindow(game, os.path.abspath(__file__), OUT, exe).run())
     if not parts and not opts.get('--console') and not opts.get('--android'):
         import setupgui
-        w = setupgui.Window(game, os.path.abspath(__file__), OUT, exe, offline_given)
+        w = setupgui.Window(game, os.path.abspath(__file__), OUT, exe, offline_given, jobs=opts.get('--jobs'))
         sys.exit(w.run())
     if opts.get('--android') and not parts:
         # the game on a device, from what this folder holds: no firmware, no PC compiler, no dump
@@ -846,7 +864,7 @@ def main():
     # the downloads: inside setup/ and gone after the build, unless --cache keeps them elsewhere
     cache = os.path.abspath(opts['--cache']) if opts.get('--cache') else os.path.join(SETUP, 'downloads')
     work = os.path.join(SETUP, 'work')
-    jobs = opts.get('--jobs') or str(max(1, min(os.cpu_count() or 4, 6)))
+    jobs = compile_jobs(opts)
 
     # nothing to accept for the compiler: zig is MIT, its LLVM parts Apache
     bundled = zig_version(BUNDLED_TOOLCHAIN) == lock['zig']  # the release carries the compiler
@@ -1061,7 +1079,7 @@ def android(game, opts, exe, platform, interactive, built=False):
                      '(or run the setup with --install <dump> --android)')
         print(f'\nandroid 1/3 the modules for Android, from the game in {OUT} (several minutes)')
         tc = pc_toolchain(cache, platform)
-        jobs = opts.get('--jobs') or str(max(1, min(os.cpu_count() or 4, 6)))
+        jobs = compile_jobs(opts)
         cmd = py + [os.path.join(TOOLS, 'install-game.py'), '--project', GAME, '--bin', OUT, '--exe', exe,
                     '--work', work, '--out', OUT, '--jobs', jobs, '--android', tc, '--android-only']
         if run_logged(cmd):

@@ -148,9 +148,10 @@ class Part:
 
 
 class Window:
-    def __init__(self, game, setup_py, out, exe, offline_paths=()):
+    def __init__(self, game, setup_py, out, exe, offline_paths=(), jobs=None):
         """out: the game's folder, where it is built; exe: the game's executable (which started this
-        window and waits for it); offline_paths: setup.py's --offline, the folder row's first value."""
+        window and waits for it); offline_paths: setup.py's --offline, the folder row's first value;
+        jobs: setup.py's --jobs, passed on to the setup the window runs (ss-delta #84)."""
         self.game = game
         self.exe = exe
         self.setup_py = setup_py
@@ -166,6 +167,7 @@ class Window:
         self.steam = tk.BooleanVar(value=True)  # Linux: setup.py --steam
         self.stage = tk.StringVar(value='')
         self.extra_args = []  # more setup.py arguments (tests: --cache)
+        self.jobs = jobs
         self.stages = STAGES
 
         f = ttk.Frame(self.root, padding=12)
@@ -230,6 +232,11 @@ class Window:
         ttk.Label(f, textvariable=self.stage, font=('Segoe UI', 10, 'bold'), wraplength=720, justify='left').grid(sticky='w', pady=(12, 2))
         self.add_log(f)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
+
+    def jobs_args(self):
+        """--jobs for the setup.py this window runs, when it was given one: the window would
+        otherwise let the setup choose its own number of parallel compiles (ss-delta #84)."""
+        return ['--jobs', str(self.jobs)] if self.jobs else []
 
     def init_language(self, title):
         self.language = SetupLanguage(os.path.join(self.out, self.game['id'], 'setup-language'))
@@ -410,7 +417,7 @@ class Window:
         # Windows: python.exe beside the pythonw.exe that runs the window, for a console the setup's
         # programs share; Linux and macOS: the same interpreter
         python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if WINDOWS else sys.executable
-        cmd = [python, '-I', '-u', self.setup_py, *args, '--exe', self.exe, *self.extra_args]
+        cmd = [python, '-I', '-u', self.setup_py, *args, '--exe', self.exe, *self.jobs_args(), *self.extra_args]
         if self.shortcut.get():
             cmd.append('--shortcut')
         if not WINDOWS and not MACOS and self.steam.get():
@@ -436,7 +443,8 @@ class Window:
         if not messagebox.askyesno(self.text('setup'), self.text('confirm_rebuild_installed')):
             return
         python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if WINDOWS else sys.executable
-        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--rebuild', '--exe', self.exe, *self.extra_args]
+        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--rebuild', '--exe', self.exe,
+               *self.jobs_args(), *self.extra_args]
         self.install['state'] = 'disabled'
         if self.rebuild_btn:
             self.rebuild_btn['state'] = 'disabled'
@@ -677,10 +685,11 @@ class UpdateWindow(Window):
     Starts rebuilding stale modules immediately from the already-installed game and launches the
     game automatically on completion (unless the user unchecks the option)."""
 
-    def __init__(self, game, setup_py, out, exe, stale_modules, rebuild=False):
+    def __init__(self, game, setup_py, out, exe, stale_modules, rebuild=False, jobs=None):
         self.game, self.exe, self.setup_py, self.out = game, exe, setup_py, out
         self.stale_modules = list(stale_modules)
         self.rebuild = rebuild
+        self.jobs = jobs
         self.open_full = False
         self.root = tk.Tk()
         self.init_language('update_title')
@@ -730,7 +739,8 @@ class UpdateWindow(Window):
 
     def start(self):
         python = os.path.join(os.path.dirname(sys.executable), 'python.exe') if WINDOWS else sys.executable
-        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--exe', self.exe, *self.extra_args]
+        cmd = [python, '-I', '-u', self.setup_py, '--update', '--console', '--exe', self.exe,
+               *self.jobs_args(), *self.extra_args]
         if self.rebuild:
             cmd.append('--rebuild')
         self.retry['state'] = 'disabled'
@@ -784,5 +794,5 @@ class UpdateWindow(Window):
     def run(self):
         self.root.mainloop()
         if self.open_full:
-            return Window(self.game, self.setup_py, self.out, self.exe).run()
+            return Window(self.game, self.setup_py, self.out, self.exe, jobs=self.jobs).run()
         return self.result

@@ -63,6 +63,67 @@ ANDROID_CXXFLAGS = ['-fPIC', '-fno-stack-protector', '-funwind-tables']
 ANDROID_LDFLAGS = ['-shared', '-nostdlib', '-Wl,--eh-frame-hdr', '-Wl,-z,max-page-size=16384', '-Wl,--gc-sections', '-s']
 USER_AGENT = 'vita-recomp-kit toolchain.py'
 
+# What one compile job takes at its peak (the largest generated files, about 0.6 GB) with room to
+# spare; android-setup.py has capped its jobs by the same figure. Six compiles of the largest
+# generated files peak around 3 GB: on a PC with less memory Windows kills the compiler without a
+# message, which reads as a compile failure of whatever file happened to be running (ss-delta #84).
+JOB_MEMORY = 2 * 1024 ** 3
+
+
+def mem_available():
+    """Bytes of memory the system can give right now (0 when it can't be read). The setup caps the
+    parallel compiles by it, so a build never exhausts the memory it runs on."""
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [('dwLength', wintypes.DWORD), ('dwMemoryLoad', wintypes.DWORD),
+                        ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
+                        ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                        ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
+                        ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            # The smaller of the two: physical memory is what the compiles fill, commit headroom
+            # (the page file) is what Windows refuses more allocations when it is gone.
+            return int(min(status.ullAvailPhys, status.ullAvailPageFile))
+        return 0
+    if MACOS:
+        # vm_stat: free and inactive pages are what the system can give without compressing or swapping
+        try:
+            out = subprocess.run(['vm_stat'], capture_output=True, text=True, timeout=10).stdout
+            page = 4096
+            free = inactive = 0
+            for line in out.splitlines():
+                if 'page size of' in line:
+                    page = int(line.split('page size of')[1].split()[0])
+                elif line.startswith('Pages free:'):
+                    free = int(line.split(':')[1].strip().rstrip('.'))
+                elif line.startswith('Pages inactive:'):
+                    inactive = int(line.split(':')[1].strip().rstrip('.'))
+            return (free + inactive) * page
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+    try:  # Linux and Android: MemAvailable is what the kernel can give without swapping
+        with open('/proc/meminfo') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+# A compiler that stops without a message was stopped from outside: memory exhaustion (Windows can
+# kill it without a word) or security software (ss-delta #84). Say so, and what to try.
+STOPPED_HINT = ('The compiler stopped without a message: the system ran out of memory, or security '
+                'software stopped it. Try again with fewer jobs (--jobs 1), and check the antivirus '
+                'history for blocked items (Windows: Windows Security, Virus & threat protection, '
+                'Protection history).')
+
 
 def windows_curl():
     """Windows' own curl.exe (System32, Windows 10 1803 and later), which uses Windows' TLS; '' if missing."""
@@ -228,13 +289,14 @@ def fetch(lock_path, dest):
 
 
 def run(cmd, env, rsp=None):
-    """Run a tool, its arguments in a response file when they are many; return its output if it failed."""
+    """Run a tool, its arguments in a response file when they are many; its exit code and its
+    output ('' when it succeeded or said nothing)."""
     if rsp:
         with open(rsp, 'w', encoding='utf-8') as f:
             f.write('\n'.join(f'"{a}"' if ' ' in a else a for a in cmd[1:]))
         cmd = [cmd[0], '@' + rsp]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors='replace')
-    return (r.stdout + r.stderr).strip() if r.returncode else None
+    return r.returncode, (r.stdout + r.stderr).strip()
 
 
 def compile_all(work, env, jobs):
@@ -242,11 +304,11 @@ def compile_all(work, env, jobs):
     print(f'{len(work)} files to compile')
     done = 0
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for cmd, err in zip(work, pool.map(lambda c: run(c, env), work)):
+        for cmd, (code, err) in zip(work, pool.map(lambda c: run(c, env), work)):
             done += 1
-            if err is not None:
+            if code:
                 pool.shutdown(cancel_futures=True)
-                sys.exit(f'{cmd[-3]}: compile failed\n{err}')
+                sys.exit(f'{cmd[-3]}: compile failed (exit {code})\n{err or STOPPED_HINT}')
             if done % 25 == 0 or done == len(work):
                 print(f'  {done}/{len(work)}', flush=True)
 
@@ -343,9 +405,9 @@ def build_modules_zig(gen, modules, build, toolchain_dir, jobs=4, defines=(), an
         stub_libs = []
         for name in ('libc.so', 'libm.so'):
             stub = os.path.join(stubs, name)
-            err = run([zig, 'cc', *ANDROID_TARGET, '-shared', '-nostdlib', f'-Wl,-soname,{name}', '-o', stub, stub_c], env)
-            if err is not None:
-                sys.exit(f'{name} stub: linking failed\n{err}')
+            code, err = run([zig, 'cc', *ANDROID_TARGET, '-shared', '-nostdlib', f'-Wl,-soname,{name}', '-o', stub, stub_c], env)
+            if code:
+                sys.exit(f'{name} stub: linking failed (exit {code})\n{err or STOPPED_HINT}')
             stub_libs.append(stub)
         extra += ['-Wl,--no-as-needed', *stub_libs]
 
@@ -362,24 +424,24 @@ def build_modules_zig(gen, modules, build, toolchain_dir, jobs=4, defines=(), an
             os.remove(lib)  # ar adds to an existing archive
         finalize_macho = MACOS and not android
         link_output = so + '.tmp' if finalize_macho else so
-        err = run([zig, 'ar', 'rcs', lib, *objs], env)
-        if err is None:
+        code, err = run([zig, 'ar', 'rcs', lib, *objs], env)
+        if code == 0:
             if android:
-                err = run([zig, 'c++', *ANDROID_TARGET, *ANDROID_LDFLAGS, f'-Wl,--version-script,{exports}',
-                           '-o', so, entry, lib, *extra], env)
+                code, err = run([zig, 'c++', *ANDROID_TARGET, *ANDROID_LDFLAGS, f'-Wl,--version-script,{exports}',
+                                 '-o', so, entry, lib, *extra], env)
             else:
                 unused = (['-Wl,-dead_strip'] if MACOS else ['-Wl,--gc-sections'] if WINDOWS else
                           [f'-Wl,--version-script,{exports}', '-Wl,--gc-sections'])
-                err = run([zig, 'c++', *ZIG_TARGET, '-shared', *unused, '-s', '-o', link_output, entry, lib], env)
-        if err is not None:
-            sys.exit(f'{m}: linking failed\n{err}')
+                code, err = run([zig, 'c++', *ZIG_TARGET, '-shared', *unused, '-s', '-o', link_output, entry, lib], env)
+        if code:
+            sys.exit(f'{m}: linking failed (exit {code})\n{err or STOPPED_HINT}')
         if finalize_macho:
             from macho_exports import restrict_exports
             try:
                 restrict_exports(link_output, MACHO_EXPORTS)
-                err = run(['/usr/bin/codesign', '--force', '--sign', '-', link_output], env)
-                if err is not None:
-                    raise ValueError(err)
+                code, err = run(['/usr/bin/codesign', '--force', '--sign', '-', link_output], env)
+                if code:
+                    raise ValueError(err or f'codesign exited {code}')
                 os.replace(link_output, so)
             except (IndexError, OSError, ValueError) as e:
                 sys.exit(f'{m}: finalizing the macOS exports failed\n{e}')
