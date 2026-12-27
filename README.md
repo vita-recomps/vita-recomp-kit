@@ -3,9 +3,9 @@
 A shared toolchain for the static recompilation of PS Vita games: it turns a
 game's decrypted ARM (Thumb-2, ARM, VFP, NEON) code into C++, builds that into
 DLLs a Vita3K fork loads in place of its JIT, and holds the tools used to study
-the binaries and drive test runs. It is used, as a git submodule, by three
+the binaries and drive test runs. It is used, as a git submodule, by four
 game ports: ss-delta (Soul Sacrifice Delta), utakata (Shinobido 2: Revenge
-of Zen) and vekta-mercenary (Killzone Mercenary). The history comes from ss-delta, where it was written; comments that
+of Zen), vekta-mercenary (Killzone Mercenary) and Re:NOVA (Phantasy Star Nova). The history comes from ss-delta, where it was written; comments that
 cite `docs/...` (decisions D6-D11, plan phases) refer to ss-delta's documents.
 
 **No game data is in this repository**, and none may be committed: no ELFs,
@@ -14,6 +14,34 @@ recordings or logs. Each game project keeps those in its own ignored
 directories and passes their paths in.
 
 **Licence:** [MITNC-1.0](https://github.com/the-shop/mitnc) ([LICENSE](LICENSE)).
+
+## Maintaining shared changes
+
+Each game records independent commits for this kit (`third_party/recomp`,
+`main`) and the runtime (`third_party/vita3k`, `games`). A standalone
+checkout can be ahead of either pin. Check the game’s gitlinks and actual
+submodule revisions before interpreting a build or test result.
+
+From a game checkout with [fleet-audit.py](tools/fleet-audit.py), run
+
+```sh
+python -I third_party/recomp/tools/fleet-audit.py status
+python -I third_party/recomp/tools/fleet-audit.py pre-release --project . --fetch --fail-if-behind
+```
+
+The first command compares sibling pins and profile capabilities. Add
+`--github` to query GitHub. Default coverage is ss-delta, utakata and
+Re:NOVA. Check Vekta separately. The second command fetches shared history
+for a release check. Add `--markdown` to draft the shared change list.
+Use game prefixes for game-specific commits and layer prefixes such as
+`setup:` or `tools:` for shared changes so the report can classify them.
+
+Review [sync PRs](.github/workflows/sync-submodules.yml) and test the
+resulting pins before tagging. The game workflow selects platforms and
+calls the [reusable release workflow](.github/workflows/release-reusable.yml).
+Check the workflow revision as well as the kit pin. Manual builds produce
+artifacts and game release tags create drafts. Follow the game's own
+verification checklist before publication.
 
 ## Contents
 
@@ -58,7 +86,7 @@ Each script's docstring has the details.
 - `python -I tools/inventory.py <elf> <vita-headers db dir> <out dir>`
 - `python -I tools/imix.py <elf> [velf json] [--seg-off HEX] [--seg-va HEX] [--exidx HEX]`: the code segment and the exidx start come from the ELF unless overridden
 - `python -I tools/sfo.py <param.sfo>`
-- `python -I tools/v3kdrive.py <dir> launch|start|run|bootseq|title|close ... [--exe NAME] [--title PREFIX] [--player N]`: without `--exe`, the one known front end (`ss-delta.exe`, `shinobido2.exe`, `vekta-mercenary.exe`) in `<dir>`, else `ss-delta.exe`
+- `python -I tools/v3kdrive.py <dir> launch|start|run|bootseq|title|close ... [--exe NAME] [--title PREFIX] [--player N]`: without `--exe`, the one known front end (`ss-delta.exe`, `shinobido2.exe`, `vekta-mercenary.exe`, `re-nova.exe`) in `<dir>`, else `ss-delta.exe`
 - `python -I tools/stackdump.py <pid or image name> [max frames]`
 - `python -I tools/mkzrif.py <psvpfstools keyflate.c> <work.bin>`
 - `python -I tools/fetch-update.py <title id> [out dir]`
@@ -236,11 +264,12 @@ list, so hidden visibility leaves `armrecomp_aot_init` and libc++'s
 ```
 python3.12 -I tools/build-vita3k.py --project <game> --target <id>   # -> <game>/build/vita3k-games
 python3.12 -I tools/make-setup.py build tools/setup-macos.json --project <game> \
-       --bin <game>/build/vita3k-games/bin/RelWithDebInfo --out <dir>/<id> --zip [--archive <path>]
+       --bin <game>/build/vita3k-games/bin/RelWithDebInfo --out <dir>/<id>
+(cd <dir> && zip -qry <name>.zip <id>)
 python3.12 -I tools/make-setup.py resolve-macos tools/setup-macos.json <tag>   # maintainers
 ```
 
-The macOS release is a `.tar.gz`: `<name>.app`, which runs `<id>.arm64`
+The macOS release is a ZIP. Use `zip -y` to preserve symbolic links. It contains `<name>.app`, which runs `<id>.arm64`
 itself (debug map stripped; `libMoltenVK.dylib` beside it in
 `Contents/MacOS`; the game's icon in a macOS icon's shape; the bundle
 signed ad hoc as a whole; `SDL_FILESYSTEM_BASE_DIR_TYPE = parent`, so the

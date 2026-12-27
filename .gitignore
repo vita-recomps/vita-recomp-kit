@@ -30,3 +30,9 @@ out/
 *.wav
 *.log
 *.csv
+
+# Private checkout instructions and session notes
+/AGENTS.local.md
+/CLAUDE.local.md
+/.agents/memory/
+/GEMINI.md
