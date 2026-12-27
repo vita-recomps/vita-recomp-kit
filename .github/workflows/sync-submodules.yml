@@ -1,78 +1,39 @@
-# Opens or updates a single rolling PR (`sync/shared-submodules`) in each sibling game repo
-# whenever vita-recomp-kit's main branch advances. Requires a fine-grained PAT in secret
-# SYNC_REPOS_TOKEN with Contents (read/write) + Pull requests (read/write) on the target repos.
 name: Sync shared submodule to sibling games
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '.github/sync/**'
+      - '.github/workflows/sync-game.yml'
+      - '.github/workflows/sync-submodules.yml'
   workflow_dispatch:
     inputs:
       repos:
-        description: 'Space-separated owner/repo targets'
+        description: Space-separated owner/repo targets
         default: 'vita-recomps/ss-delta vita-recomps/utakata vita-recomps/re-nova'
+      dry_run:
+        description: Validate without updating branches or PRs
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   sync:
-    if: github.repository_owner == 'vita-recomps'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Open or update rolling sync PRs
-        env:
-          SYNC_TOKEN: ${{ secrets.SYNC_REPOS_TOKEN }}
-          TARGETS: ${{ inputs.repos || 'vita-recomps/ss-delta vita-recomps/utakata vita-recomps/re-nova' }}
-          NEW_SHA: ${{ github.sha }}
-          SUBMOD_PATH: third_party/recomp
-          SUBMOD_NAME: vita-recomp-kit
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::notice::SYNC_REPOS_TOKEN secret not configured; skipping sibling submodule sync PRs."
-            exit 0
-          fi
-          export GH_TOKEN="$SYNC_TOKEN"
-          git config --global user.name "vita-recomps-sync[bot]"
-          git config --global user.email "vita-recomps-sync[bot]@users.noreply.github.com"
-
-          for repo in $TARGETS; do
-            echo "=== Checking $repo ==="
-            dir="/tmp/sync-${repo##*/}"
-            rm -rf "$dir"
-            if ! git clone --depth 1 "https://x-access-token:${SYNC_TOKEN}@github.com/${repo}.git" "$dir"; then
-              echo "::warning::Could not clone $repo; skipping."
-              continue
-            fi
-            old_sha=$(git -C "$dir" rev-parse "HEAD:${SUBMOD_PATH}" 2>/dev/null || true)
-            if [ -z "$old_sha" ] || [ "$old_sha" = "$NEW_SHA" ]; then
-              echo "$repo already at ${NEW_SHA:0:8} (or missing ${SUBMOD_PATH}); skipping."
-              continue
-            fi
-            if git merge-base --is-ancestor "$NEW_SHA" "$old_sha" 2>/dev/null; then
-              echo "$repo is ahead of ${NEW_SHA:0:8}; skipping."
-              continue
-            fi
-
-            commits=$(git log --no-merges --format='- %s (`%h`)' "${old_sha}..${NEW_SHA}" 2>/dev/null || echo "- Update to \`${NEW_SHA:0:8}\`")
-            branch="sync/recomp"
-            git -C "$dir" checkout -B "$branch"
-            git -C "$dir" update-index --cacheinfo "160000,${NEW_SHA},${SUBMOD_PATH}"
-            git -C "$dir" commit -m "Sync ${SUBMOD_PATH} to ${NEW_SHA:0:8}"
-            git -C "$dir" push --force origin "$branch"
-
-            body=$(printf 'Automated rolling sync of `%s` (`%s`).\n\n### Commits (`%s..%s`)\n%s\n\nRun `python -I third_party/recomp/tools/fleet-audit.py pre-release --project .` before tagging a release.\n' \
-              "$SUBMOD_PATH" "$SUBMOD_NAME" "${old_sha:0:8}" "${NEW_SHA:0:8}" "$commits")
-
-            existing=$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty')
-            if [ -n "$existing" ]; then
-              gh pr edit "$existing" --repo "$repo" --title "Sync shared submodules (${SUBMOD_NAME} ${NEW_SHA:0:8})" --body "$body"
-            else
-              gh pr create --repo "$repo" --head "$branch" --title "Sync shared submodules (${SUBMOD_NAME} ${NEW_SHA:0:8})" --body "$body"
-            fi
-          done
+    if: github.repository_owner == 'vita-recomps' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [ss-delta, utakata, re-nova]
+    uses: ./.github/workflows/sync-game.yml
+    with:
+      game: ${{ matrix.game }}
+      targets: ${{ inputs.repos || 'vita-recomps/ss-delta vita-recomps/utakata vita-recomps/re-nova' }}
+      helper_ref: ${{ github.sha }}
+      publish: ${{ github.event_name == 'push' || !inputs.dry_run }}
+    secrets:
+      sync_token: ${{ secrets.SYNC_REPOS_TOKEN }}
